@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   CalendarClockIcon,
@@ -115,28 +115,7 @@ export function EventsCalendarWorkbench({
   const activeEvent = activeEventId
     ? calendar.events.find((event) => eventId(event) === activeEventId) ?? null
     : null;
-
-  useEffect(() => {
-    if (selectedSourceId !== activeSourceId) {
-      setSelectedSourceId(activeSourceId);
-    }
-  }, [activeSourceId, selectedSourceId]);
-
-  useEffect(() => {
-    if (selectedEventId !== activeEventId) {
-      setSelectedEventId(activeEventId);
-    }
-  }, [activeEventId, selectedEventId]);
-
-  useEffect(() => {
-    if (announceChannelId) {
-      return;
-    }
-    const channelId = activeSource ? sourceChannelIdFromConfig(activeSource) : null;
-    if (channelId) {
-      setAnnounceChannelId(channelId);
-    }
-  }, [activeSource, announceChannelId]);
+  const effectiveAnnounceChannelId = announceChannelId.trim() || sourceChannelIdFromConfig(activeSource) || "";
 
   async function refreshCalendar() {
     await Promise.all([
@@ -270,7 +249,7 @@ export function EventsCalendarWorkbench({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel_id: announceChannelId.trim(),
+          channel_id: effectiveAnnounceChannelId,
           ...actorPayload(),
         }),
       }),
@@ -511,7 +490,7 @@ export function EventsCalendarWorkbench({
             <FieldLabel htmlFor="event-announcement-channel">Discord channel</FieldLabel>
             <Input
               id="event-announcement-channel"
-              placeholder="Discord channel ID"
+              placeholder={sourceChannelIdFromConfig(activeSource) ?? "Discord channel ID"}
               value={announceChannelId}
               onChange={(event) => setAnnounceChannelId(event.target.value)}
             />
@@ -520,7 +499,7 @@ export function EventsCalendarWorkbench({
           <div className={styles.buttonRow}>
             <Button
               type="button"
-              disabled={!canWrite || busy || !activeEventId || !announceChannelId.trim()}
+              disabled={!canWrite || busy || !activeEventId || !effectiveAnnounceChannelId}
               onClick={() => announceEvent.mutate(activeEventId)}
             >
               <SendIcon data-icon="inline-start" />
@@ -557,7 +536,7 @@ export function EventsCalendarWorkbench({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!canWrite || busy || !id || !announceChannelId.trim()}
+                        disabled={!canWrite || busy || !id || !effectiveAnnounceChannelId}
                         onClick={() => {
                           setSelectedEventId(id);
                           announceEvent.mutate(id);

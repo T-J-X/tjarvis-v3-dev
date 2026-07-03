@@ -59,24 +59,12 @@ export function StudioPage({
         </CardFooter>
       </Card>
 
-      <Tabs defaultValue="configure" className="studio-tabs">
+      <Tabs defaultValue="configurations" className="studio-tabs">
         <TabsList variant="line" className="owner-flow-list" aria-label={`${studio.title} workbench`}>
-          <TabsTrigger value="configure">Configure</TabsTrigger>
           <TabsTrigger value="preview">Preview</TabsTrigger>
           <TabsTrigger value="proof">Proof</TabsTrigger>
+          <TabsTrigger value="configurations">Configurations</TabsTrigger>
         </TabsList>
-        <TabsContent value="configure">
-          <Card className="studio-tab-card" id="studio-controls">
-            <CardHeader>
-              <CardTitle>Rust-backed controls</CardTitle>
-              <CardDescription>{studio.tools.join(", ")}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <StudioServerPanel studio={studio} overview={overview} />
-              {renderStudioWorkbench(studio, overview, session)}
-            </CardContent>
-          </Card>
-        </TabsContent>
         <TabsContent value="preview">
           <Card className="studio-tab-card">
             <CardHeader>
@@ -96,6 +84,18 @@ export function StudioPage({
             </CardHeader>
             <CardContent>
               {renderStudioProof(studio, overview, session)}
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="configurations">
+          <Card className="studio-tab-card" id="studio-controls">
+            <CardHeader>
+              <CardTitle>Rust-backed configurations</CardTitle>
+              <CardDescription>{studio.tools.join(", ")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <StudioServerPanel studio={studio} overview={overview} />
+              {renderStudioWorkbench(studio, overview, session)}
             </CardContent>
           </Card>
         </TabsContent>
