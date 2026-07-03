@@ -1,0 +1,129 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
+import { useQuery } from "@tanstack/react-query";
+
+import { getAdminOverview } from "@/lib/admin-api";
+import type { AdminOverview } from "@/lib/admin-types";
+import { mockAdminOverview } from "@/lib/mock-admin-data";
+import {
+  signedOutAdminSession,
+  type AdminSession,
+} from "@/lib/admin-auth";
+import { Footer } from "@/components/shared/footer";
+import { DesktopSidebar } from "@/components/shell/desktop-sidebar";
+import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
+import { PageHeader } from "@/components/shell/page-header";
+import { UserSettingsPage } from "@/components/settings/user-settings-page";
+import { MissionStudiosPage } from "@/components/modules/mission-studios-page";
+import { PlanningModulePage } from "@/components/modules/planning-module-page";
+import { StudioPage } from "@/components/studio/studio-page";
+import { GuidePage } from "@/components/console/guide-page";
+import { OverviewPage } from "@/components/console/overview-page";
+
+import type { ModuleItem } from "@/components/data/modules-data";
+
+import {
+  findModule,
+  findStudioForRoute,
+  normalizeRoute,
+  pageDescriptionFor,
+  pageTitleFor,
+  routeFromPath,
+} from "@/components/data/route-helpers";
+
+async function getAdminSession() {
+  try {
+    const response = await fetch("/api/tjarvis/admin/session", {
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      return signedOutAdminSession;
+    }
+
+    return (await response.json()) as AdminSession;
+  } catch {
+    return signedOutAdminSession;
+  }
+}
+
+export function ControlMapShell({ route }: { route?: string }) {
+  const pathname = usePathname();
+  const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
+  const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
+  const { data = mockAdminOverview, isFetching } = useQuery({
+    queryKey: ["admin-overview", mockAdminOverview.guildId],
+    queryFn: () => getAdminOverview(mockAdminOverview.guildId),
+    initialData: mockAdminOverview,
+  });
+  const { data: adminSession = signedOutAdminSession, isFetching: sessionFetching } = useQuery({
+    queryKey: ["admin-session"],
+    queryFn: getAdminSession,
+    initialData: signedOutAdminSession,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const activeModule = findModule(routeKey);
+  const pageTitle = pageTitleFor(routeKey, activeModule);
+  const pageDescription = pageDescriptionFor(routeKey, activeModule);
+
+  return (
+    <div className="min-h-dvh bg-background text-foreground">
+      <MobileAppBar overview={data} session={adminSession} returnTo={returnTo} isSessionFetching={sessionFetching} />
+      <div className="admin-shell">
+        <DesktopSidebar
+          overview={data}
+          activeRoute={routeKey}
+          session={adminSession}
+          returnTo={returnTo}
+          isSessionFetching={sessionFetching}
+        />
+        <main className="admin-main">
+          <PageHeader
+            overview={data}
+            title={pageTitle}
+            description={pageDescription}
+            activeModule={activeModule}
+            isFetching={isFetching}
+          />
+          <motion.div
+            className="admin-content"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+          >
+            {renderPage(routeKey, data, activeModule)}
+          </motion.div>
+          <Footer />
+        </main>
+      </div>
+      <MobileBottomNav activeRoute={routeKey} />
+    </div>
+  );
+}
+
+function renderPage(routeKey: string, overview: AdminOverview, activeModule?: ModuleItem) {
+  const studio = findStudioForRoute(routeKey);
+  if (routeKey === "overview") {
+    return <OverviewPage overview={overview} />;
+  }
+  if (routeKey === "guide") {
+    return <GuidePage overview={overview} />;
+  }
+  if (routeKey === "modules") {
+    return <MissionStudiosPage overview={overview} />;
+  }
+  if (routeKey === "user-settings") {
+    return <UserSettingsPage overview={overview} />;
+  }
+  if (studio) {
+    return <StudioPage studio={studio} overview={overview} />;
+  }
+  if (activeModule) {
+    return <PlanningModulePage moduleItem={activeModule} />;
+  }
+  return <MissionStudiosPage overview={overview} />;
+}

@@ -1,0 +1,21 @@
+[package]
+name = "tjarvisd"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+secrecy.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tjarvis_config.workspace = true
+tjarvis_db.workspace = true
+tjarvis_discord.workspace = true
+tjarvis_jobs = { path = "../tjarvis_jobs" }
+tjarvis_web.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

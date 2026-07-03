@@ -1,0 +1,62 @@
+name: tjarvis-v3
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tjarvis
+      POSTGRES_USER: tjarvis
+      POSTGRES_PASSWORD: ${TJARVIS_POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tjarvis -d tjarvis"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - tjarvis_private
+
+  tjarvisd:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: postgresql://tjarvis:${TJARVIS_POSTGRES_PASSWORD}@postgres:5432/tjarvis
+      LIBRETRANSLATE_URL: http://libretranslate:5000
+      TJARVIS_BACKUP_DIR: /app/backups
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - tjarvis_backups:/app/backups
+    networks:
+      - tjarvis_private
+    profiles:
+      - daemon
+
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    restart: unless-stopped
+    environment:
+      LT_DISABLE_WEB_UI: "true"
+    ports:
+      - "127.0.0.1:5000:5000"
+    networks:
+      - tjarvis_private
+
+volumes:
+  postgres_data:
+  tjarvis_backups:
+
+networks:
+  tjarvis_private:
+    driver: bridge

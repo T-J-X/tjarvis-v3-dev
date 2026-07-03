@@ -1,0 +1,21 @@
+- main [ref=f2e2]:
+  - generic [ref=f2e3]:
+    - generic [ref=f2e4]:
+      - generic [ref=f2e10]: TJ
+      - generic [ref=f2e11]: TJARVIS
+      - generic [ref=f2e12]: V3
+    - generic [ref=f2e13]:
+      - paragraph [ref=f2e14]: Discord RBAC
+      - heading "Owner console login" [level=1] [ref=f2e15]
+      - paragraph [ref=f2e16]: Use Discord to unlock the V3 admin panel. Access is granted to the configured owner or the active server roles selected in RBAC.
+    - generic [ref=f2e17]:
+      - generic [ref=f2e18]:
+        - term [ref=f2e19]: Instance
+        - definition [ref=f2e20]: tjarvis-v3
+      - generic [ref=f2e21]:
+        - term [ref=f2e22]: Guild
+        - definition [ref=f2e23]: "1521789484956516402"
+    - link "Continue with Discord" [ref=f2e24] [cursor=pointer]:
+      - /url: /admin/auth/discord/start?guild_id=1521789484956516402&return_to=%2Fadmin%2Fevents%3Fguild_id%3D1521789484956516402
+      - img [ref=f2e26]
+      - generic [ref=f2e28]: Continue with Discord

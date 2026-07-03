@@ -1,0 +1,137 @@
+import * as React from "react";
+import Link from "next/link";
+
+import type { AdminOverview } from "@/lib/admin-types";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { StatusPill } from "@/components/shared/status";
+
+export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
+  const [density, setDensity] = React.useState("comfortable");
+  const [motionLevel, setMotionLevel] = React.useState("subtle");
+  const [landing, setLanding] = React.useState("console");
+
+  return (
+    <div className="settings-workspace">
+      <section className="settings-hero">
+        <div>
+          <h2>User settings</h2>
+          <p>
+            Tune the owner console around how you work. These preferences are ready for the session layer when the
+            authenticated API is promoted.
+          </p>
+        </div>
+        <div className="settings-profile-card">
+          <Avatar size="lg" className="brand-avatar">
+            <AvatarFallback>TJX</AvatarFallback>
+          </Avatar>
+          <span>
+            <strong>TJX</strong>
+            <small>{overview.guildName}</small>
+          </span>
+          <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
+            {overview.writeMode === "live" ? "Live armed" : "Dry-run"}
+          </StatusPill>
+        </div>
+      </section>
+
+      <section className="settings-grid">
+        <Card className="settings-card">
+          <CardHeader>
+            <CardTitle>Console density</CardTitle>
+            <CardDescription>Choose how tight the owner console feels on repeated daily use.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ToggleGroup
+              type="single"
+              value={density}
+              onValueChange={(value) => value && setDensity(value)}
+              variant="outline"
+              className="settings-toggle"
+              aria-label="Console density"
+            >
+              <ToggleGroupItem value="compact">Compact</ToggleGroupItem>
+              <ToggleGroupItem value="comfortable">Comfortable</ToggleGroupItem>
+              <ToggleGroupItem value="spacious">Spacious</ToggleGroupItem>
+            </ToggleGroup>
+          </CardContent>
+        </Card>
+
+        <Card className="settings-card">
+          <CardHeader>
+            <CardTitle>Motion</CardTitle>
+            <CardDescription>Keep animation useful and quick, with a quieter option when needed.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ToggleGroup
+              type="single"
+              value={motionLevel}
+              onValueChange={(value) => value && setMotionLevel(value)}
+              variant="outline"
+              className="settings-toggle"
+              aria-label="Motion level"
+            >
+              <ToggleGroupItem value="reduced">Reduced</ToggleGroupItem>
+              <ToggleGroupItem value="subtle">Subtle</ToggleGroupItem>
+              <ToggleGroupItem value="crisp">Crisp</ToggleGroupItem>
+            </ToggleGroup>
+          </CardContent>
+        </Card>
+
+        <Card className="settings-card">
+          <CardHeader>
+            <CardTitle>Default landing</CardTitle>
+            <CardDescription>Pick the first surface after opening the admin console.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ToggleGroup
+              type="single"
+              value={landing}
+              onValueChange={(value) => value && setLanding(value)}
+              variant="outline"
+              className="settings-toggle"
+              aria-label="Default landing"
+            >
+              <ToggleGroupItem value="console">Console</ToggleGroupItem>
+              <ToggleGroupItem value="modules">Modules</ToggleGroupItem>
+              <ToggleGroupItem value="settings">Settings</ToggleGroupItem>
+            </ToggleGroup>
+          </CardContent>
+        </Card>
+
+        <Card className="settings-card settings-card-wide">
+          <CardHeader>
+            <CardTitle>Access and session</CardTitle>
+            <CardDescription>Owner identity, Discord session state, and safe-mode posture.</CardDescription>
+          </CardHeader>
+          <CardContent className="settings-summary">
+            <span>
+              <b>Owner</b>
+              <small>TJX</small>
+            </span>
+            <span>
+              <b>Guild</b>
+              <small>{overview.guildName}</small>
+            </span>
+            <span>
+              <b>Mode</b>
+              <small>{overview.writeMode === "live" ? "Live gated" : "Dry-run protected"}</small>
+            </span>
+            <span>
+              <b>Data</b>
+              <small>{overview.apiMode === "rust" ? "Server" : "Preview"}</small>
+            </span>
+          </CardContent>
+          <CardFooter className="home-card-actions">
+            <Button disabled>Save preferences</Button>
+            <Button asChild variant="outline">
+              <Link href="/admin/settings">Open system settings</Link>
+            </Button>
+          </CardFooter>
+        </Card>
+      </section>
+    </div>
+  );
+}

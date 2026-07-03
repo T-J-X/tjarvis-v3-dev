@@ -1,0 +1,172 @@
+import { statusScore } from "@/components/shared/status";
+import {
+  launchSteps,
+  missionStudios,
+  modules,
+  studioIcons,
+  taskFlows,
+  type ModuleItem,
+  type OwnerTask,
+  type TaskFlow,
+} from "@/components/data/modules-data";
+
+export function routeFromPath(pathname: string | null) {
+  if (!pathname || pathname === "/admin") {
+    return "overview";
+  }
+  return pathname.replace(/^\/admin\/?/, "");
+}
+
+export function normalizeRoute(route: string) {
+  const clean = route.replace(/^\/+|\/+$/g, "");
+  if (!clean || clean === "home") {
+    return "overview";
+  }
+  if (clean === "setup" || clean === "access") {
+    return "settings";
+  }
+  if (clean === "role-panels") {
+    return "roles";
+  }
+  return clean;
+}
+
+export function findModule(routeKey: string) {
+  return modules.find((item) => item.id === routeKey || normalizeRoute(item.href.replace(/^\/admin\/?/, "")) === routeKey);
+}
+
+export function findStudioById(id: string) {
+  return missionStudios.find((studio) => studio.id === id);
+}
+
+export function ownerTaskForStudio(id: string): OwnerTask | undefined {
+  const studio = findStudioById(id);
+  if (!studio) {
+    return undefined;
+  }
+  return {
+    id: `studio-${studio.id}`,
+    title: studio.title,
+    href: studio.href,
+    description: studio.primaryFact,
+    status: studio.status,
+    icon: studioIcons[studio.theme],
+    source: "studio",
+  };
+}
+
+export function ownerTaskForModule(id: string): OwnerTask | undefined {
+  const moduleItem = findModule(id);
+  if (!moduleItem || moduleItem.status === "planning" || moduleItem.id === "modules") {
+    return undefined;
+  }
+  return {
+    id: `module-${moduleItem.id}`,
+    title: moduleItem.title,
+    href: moduleItem.href,
+    description: moduleItem.benefit,
+    status: moduleItem.status,
+    icon: moduleItem.icon,
+    source: "module",
+  };
+}
+
+export function ownerTasksForFlow(flow: TaskFlow) {
+  return [
+    ...flow.studioIds.map(ownerTaskForStudio),
+    ...flow.moduleIds.map(ownerTaskForModule),
+  ].filter(Boolean) as OwnerTask[];
+}
+
+export function readinessPercent(tasks: OwnerTask[]) {
+  if (tasks.length === 0) {
+    return 0;
+  }
+  const score = tasks.reduce((total, task) => total + statusScore(task.status), 0);
+  return Math.round(score / tasks.length);
+}
+
+export function launchProgress() {
+  const score = launchSteps.reduce((total, step) => total + statusScore(step.state), 0);
+  return Math.round(score / launchSteps.length);
+}
+
+export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
+  const studio = findStudioForRoute(routeKey);
+  if (routeKey === "overview") {
+    return "Server Console";
+  }
+  if (routeKey === "guide") {
+    return "Launch Guide";
+  }
+  if (routeKey === "modules") {
+    return "Task Flows";
+  }
+  if (routeKey === "user-settings") {
+    return "User Settings";
+  }
+  if (studio) {
+    return studio.title;
+  }
+  return activeModule?.title ?? "Modules";
+}
+
+export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) {
+  const studio = findStudioForRoute(routeKey);
+  if (routeKey === "overview") {
+    return "What needs attention, what is safe to preview, and where the next owner action lives.";
+  }
+  if (routeKey === "guide") {
+    return "A guided launch desk for setup, Doctor checks, module choices, previews, and safe publish proof.";
+  }
+  if (routeKey === "modules") {
+    return "Four owner-led paths for setup, member experience, community tools, and review.";
+  }
+  if (routeKey === "user-settings") {
+    return "Owner preferences, console feel, and session posture.";
+  }
+  if (studio) {
+    return studio.summary;
+  }
+  return activeModule?.benefit ?? "Review the workflow, status, and next safe action.";
+}
+
+export function primaryActive(id: string, routeKey: string) {
+  if (id === "overview") {
+    return routeKey === "overview";
+  }
+  if (routeKey === "modules") {
+    return id === "member-setup";
+  }
+  if (routeKey === "user-settings") {
+    return id === "review-settings";
+  }
+  const activeModule = findModule(routeKey);
+  if (activeModule?.status === "planning") {
+    if (id === "member-setup" && activeModule.category === "Members") {
+      return true;
+    }
+    if (id === "review-settings" && activeModule.category === "System") {
+      return true;
+    }
+  }
+  const flow = taskFlows.find((item) => item.id === id);
+  if (!flow) {
+    return false;
+  }
+  return ownerTasksForFlow(flow).some((task) => normalizeRoute(task.href.replace(/^\/admin\/?/, "")) === routeKey);
+}
+
+export function findStudioForRoute(routeKey: string) {
+  const exactStudio = missionStudios.find((studio) => studio.id === routeKey);
+  if (exactStudio) {
+    return exactStudio;
+  }
+
+  const activeModule = findModule(routeKey);
+  if (activeModule?.status === "planning") {
+    return undefined;
+  }
+
+  return missionStudios.find((studio) => studio.moduleIds.includes(routeKey));
+}

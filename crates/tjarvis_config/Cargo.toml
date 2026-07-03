@@ -1,0 +1,15 @@
+[package]
+name = "tjarvis_config"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dotenvy.workspace = true
+secrecy.workspace = true
+tjarvis_core.workspace = true
+

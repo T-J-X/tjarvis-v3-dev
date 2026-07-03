@@ -1,0 +1,10 @@
+/target/
+/.env
+/.env.*
+!/.env.example
+/.sqlx/
+/backups/
+*.log
+*.tmp
+.DS_Store
+
