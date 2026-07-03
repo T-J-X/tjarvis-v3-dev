@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowRightIcon } from "lucide-react";
 
+import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +15,15 @@ import { StudioServerPanel } from "@/components/studio/studio-endpoints";
 import { renderStudioPreview, renderStudioProof, renderStudioWorkbench } from "@/components/studio/studio-workbenches";
 import { cn } from "@/lib/utils";
 
-export function StudioPage({ studio, overview }: { studio: MissionStudio; overview: AdminOverview }) {
+export function StudioPage({
+  studio,
+  overview,
+  session,
+}: {
+  studio: MissionStudio;
+  overview: AdminOverview;
+  session: AdminSession;
+}) {
   const Icon = studioIcons[studio.theme];
   return (
     <div className={cn("studio-page", "studio-workflow-page", `studio-page-${studio.theme}`)}>
@@ -64,7 +73,7 @@ export function StudioPage({ studio, overview }: { studio: MissionStudio; overvi
             </CardHeader>
             <CardContent>
               <StudioServerPanel studio={studio} overview={overview} />
-              {renderStudioWorkbench(studio, overview)}
+              {renderStudioWorkbench(studio, overview, session)}
             </CardContent>
           </Card>
         </TabsContent>
@@ -75,7 +84,7 @@ export function StudioPage({ studio, overview }: { studio: MissionStudio; overvi
               <CardDescription>What the server owner should understand before a live action.</CardDescription>
             </CardHeader>
             <CardContent>
-              {renderStudioPreview(studio, overview)}
+              {renderStudioPreview(studio, overview, session)}
             </CardContent>
           </Card>
         </TabsContent>
@@ -86,7 +95,7 @@ export function StudioPage({ studio, overview }: { studio: MissionStudio; overvi
               <CardDescription>{studio.proof}</CardDescription>
             </CardHeader>
             <CardContent>
-              {renderStudioProof(studio, overview)}
+              {renderStudioProof(studio, overview, session)}
             </CardContent>
           </Card>
         </TabsContent>

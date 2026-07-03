@@ -1,3 +1,4 @@
+import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import type { MissionStudio } from "@/components/data/modules-data";
 import { StatusIcon, toReadiness } from "@/components/shared/status";
@@ -12,12 +13,12 @@ import {
   TranslationMeshWorkbench,
 } from "@/components/studio/translation-workbench";
 
-export function renderStudioWorkbench(studio: MissionStudio, overview: AdminOverview) {
+export function renderStudioWorkbench(studio: MissionStudio, overview: AdminOverview, session: AdminSession) {
   if (studio.theme === "translation") {
     return <TranslationMeshWorkbench overview={overview} />;
   }
   if (studio.theme === "calendar") {
-    return <EventsCalendarWorkbench overview={overview} />;
+    return <EventsCalendarWorkbench overview={overview} session={session} />;
   }
   if (studio.theme === "lifecycle") {
     return (
@@ -97,12 +98,12 @@ export function renderStudioWorkbench(studio: MissionStudio, overview: AdminOver
   );
 }
 
-export function renderStudioPreview(studio: MissionStudio, overview: AdminOverview) {
+export function renderStudioPreview(studio: MissionStudio, overview: AdminOverview, session: AdminSession) {
   if (studio.theme === "translation") {
     return <TranslationMeshPreview overview={overview} />;
   }
   if (studio.theme === "calendar") {
-    return <EventsCalendarPreview overview={overview} />;
+    return <EventsCalendarPreview overview={overview} session={session} />;
   }
 
   return (
@@ -117,12 +118,12 @@ export function renderStudioPreview(studio: MissionStudio, overview: AdminOvervi
   );
 }
 
-export function renderStudioProof(studio: MissionStudio, overview: AdminOverview) {
+export function renderStudioProof(studio: MissionStudio, overview: AdminOverview, session: AdminSession) {
   if (studio.theme === "translation") {
     return <TranslationMeshProof overview={overview} />;
   }
   if (studio.theme === "calendar") {
-    return <EventsCalendarProof overview={overview} />;
+    return <EventsCalendarProof overview={overview} session={session} />;
   }
 
   return (

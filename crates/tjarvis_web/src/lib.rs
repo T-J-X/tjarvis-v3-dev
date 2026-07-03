@@ -176,6 +176,14 @@ struct AdminRbacRequest {
     actor_user_id: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminRbacResponse {
+    guild_id: String,
+    role_ids: Vec<String>,
+    owner_bypass: bool,
+}
+
 #[derive(Debug, Deserialize)]
 struct ModuleQuery {
     guild_id: Option<String>,
@@ -1327,7 +1335,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/overview", get(admin_api_overview))
         .route("/api/doctor", get(doctor))
         .route("/api/logs", get(logs))
-        .route("/api/admin/rbac", post(update_admin_rbac))
+        .route(
+            "/api/admin/rbac",
+            get(admin_rbac_status).post(update_admin_rbac),
+        )
         .route("/api/discord/guilds", get(discord_guilds))
         .route(
             "/api/discord/guilds/{guild_id}/channels",
@@ -1729,8 +1740,8 @@ async fn proxy_http_request(
     body: Bytes,
 ) -> axum::response::Response {
     let target = target_url(origin, uri, rewritten_path);
-    let reqwest_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
-        .unwrap_or(reqwest::Method::GET);
+    let reqwest_method =
+        reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
     let client = match reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1774,7 +1785,10 @@ async fn proxy_http_request(
 fn target_url(origin: &str, uri: &Uri, rewritten_path: Option<&str>) -> String {
     let origin = origin.trim_end_matches('/');
     let path = rewritten_path.unwrap_or_else(|| uri.path());
-    let query = uri.query().map(|query| format!("?{query}")).unwrap_or_default();
+    let query = uri
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
     format!("{origin}{}{query}", ensure_leading_slash(path))
 }
 
@@ -1855,6 +1869,7 @@ async fn render_admin(
 
 async fn admin_discord_auth_start(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<AdminAuthStartQuery>,
 ) -> axum::response::Response {
     if !admin_rbac_mode_enabled(&state) {
@@ -1896,7 +1911,7 @@ async fn admin_discord_auth_start(
         Err(error) => return admin_login_error(&state, Some(guild_id), &error.to_string()),
     };
 
-    let redirect_uri = discord_redirect_uri(&state.config);
+    let redirect_uri = discord_redirect_uri(&state.config, &headers);
     let mut params = url::form_urlencoded::Serializer::new(String::new());
     params.append_pair("response_type", "code");
     params.append_pair("client_id", client_id);
@@ -1910,6 +1925,7 @@ async fn admin_discord_auth_start(
         &mut response,
         &build_cookie(
             &state.config,
+            &headers,
             ADMIN_OAUTH_STATE_COOKIE,
             &state_token,
             10 * 60,
@@ -1966,7 +1982,7 @@ async fn admin_discord_auth_callback(
         );
     };
 
-    let token = match exchange_discord_oauth_code(&state, code).await {
+    let token = match exchange_discord_oauth_code(&state, &headers, code).await {
         Ok(token) => token,
         Err(error) => {
             return admin_login_error(
@@ -2055,6 +2071,7 @@ async fn admin_discord_auth_callback(
         &mut response,
         &build_cookie(
             &state.config,
+            &headers,
             ADMIN_SESSION_COOKIE,
             &session_token,
             state.config.admin_session_ttl_seconds,
@@ -2063,13 +2080,14 @@ async fn admin_discord_auth_callback(
     );
     append_set_cookie(
         &mut response,
-        &clear_cookie(&state.config, ADMIN_OAUTH_STATE_COOKIE),
+        &clear_cookie(&state.config, &headers, ADMIN_OAUTH_STATE_COOKIE),
     );
     response
 }
 
 async fn admin_logout(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<AdminQuery>,
 ) -> axum::response::Response {
     let guild_id = query
@@ -2084,7 +2102,7 @@ async fn admin_logout(
     let mut response = Redirect::to(&redirect_to).into_response();
     append_set_cookie(
         &mut response,
-        &clear_cookie(&state.config, ADMIN_SESSION_COOKIE),
+        &clear_cookie(&state.config, &headers, ADMIN_SESSION_COOKIE),
     );
     response
 }
@@ -2129,6 +2147,38 @@ async fn admin_api_overview(
     .await
     {
         Ok(model) => (StatusCode::OK, Json(admin_overview_response(&model))).into_response(),
+        Err(error) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": error.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn admin_rbac_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdminQuery>,
+) -> impl IntoResponse {
+    if let Some(response) = authorize_admin_read(&state, &headers) {
+        return response;
+    }
+
+    let guild_id = query
+        .guild_id
+        .or_else(|| state.config.discord.dev_guild_id.clone())
+        .unwrap_or_else(|| "system".to_owned());
+
+    match admin_rbac(&state.pool, &guild_id).await {
+        Ok(rbac) => (
+            StatusCode::OK,
+            Json(AdminRbacResponse {
+                guild_id,
+                role_ids: rbac.role_ids,
+                owner_bypass: rbac.owner_bypass,
+            }),
+        )
+            .into_response(),
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": error.to_string() })),
@@ -11724,15 +11774,16 @@ fn sanitize_return_to(value: Option<&str>) -> String {
     }
 }
 
-fn discord_redirect_uri(config: &AppConfig) -> String {
+fn discord_redirect_uri(config: &AppConfig, headers: &HeaderMap) -> String {
     format!(
         "{}/admin/auth/discord/callback",
-        config.public_base_url.trim_end_matches('/')
+        public_request_base_url(config, headers)
     )
 }
 
 async fn exchange_discord_oauth_code(
     state: &AppState,
+    headers: &HeaderMap,
     code: &str,
 ) -> Result<DiscordOAuthTokenResponse> {
     let client_id = state
@@ -11750,7 +11801,7 @@ async fn exchange_discord_oauth_code(
         .context("DISCORD_CLIENT_SECRET is not configured")?
         .expose_secret()
         .to_owned();
-    let redirect_uri = discord_redirect_uri(&state.config);
+    let redirect_uri = discord_redirect_uri(&state.config, headers);
     let body = {
         let mut body = url::form_urlencoded::Serializer::new(String::new());
         body.append_pair("grant_type", "authorization_code");
@@ -11878,8 +11929,50 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
+fn request_first_header_value<'a>(headers: &'a HeaderMap, names: &[&str]) -> Option<&'a str> {
+    for name in names {
+        if let Some(value) = headers.get(*name).and_then(|value| value.to_str().ok()) {
+            let first = value
+                .split(',')
+                .next()
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())?;
+            return Some(first);
+        }
+    }
+    None
+}
+
+fn request_is_https(headers: &HeaderMap) -> bool {
+    if let Some(proto) = request_first_header_value(
+        headers,
+        ["x-forwarded-proto", "x-forwarded-scheme"].as_ref(),
+    ) {
+        return proto.eq_ignore_ascii_case("https");
+    }
+    if let Some(ssl) = request_first_header_value(headers, ["front-end-https"].as_ref()) {
+        return ssl.eq_ignore_ascii_case("on");
+    }
+    if let Some(secure) = request_first_header_value(headers, ["x-forwarded-ssl"].as_ref()) {
+        return secure.eq_ignore_ascii_case("on");
+    }
+    false
+}
+
+fn public_request_base_url(config: &AppConfig, headers: &HeaderMap) -> String {
+    if let Some(host) = request_first_header_value(headers, ["x-forwarded-host", "host"].as_ref()) {
+        let scheme = if request_is_https(headers) {
+            "https"
+        } else {
+            "http"
+        };
+        return format!("{scheme}://{host}");
+    }
+    config.public_base_url.trim_end_matches('/').to_owned()
+}
 fn build_cookie(
     config: &AppConfig,
+    headers: &HeaderMap,
     name: &str,
     value: &str,
     max_age_seconds: u64,
@@ -11889,15 +11982,15 @@ fn build_cookie(
     if http_only {
         cookie.push_str("; HttpOnly");
     }
-    if config.public_base_url.starts_with("https://") {
+    if request_is_https(headers) || config.public_base_url.starts_with("https://") {
         cookie.push_str("; Secure");
     }
     cookie
 }
 
-fn clear_cookie(config: &AppConfig, name: &str) -> String {
+fn clear_cookie(config: &AppConfig, headers: &HeaderMap, name: &str) -> String {
     let mut cookie = format!("{name}=; Path=/; SameSite=Lax; Max-Age=0");
-    if config.public_base_url.starts_with("https://") {
+    if request_is_https(headers) || config.public_base_url.starts_with("https://") {
         cookie.push_str("; Secure");
     }
     cookie
@@ -12019,12 +12112,14 @@ async fn update_translation_mesh(
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
-    
+
     let actor_user_id = read_admin_session(&state, &headers).map(|s| s.user_id);
 
     let mut channels = Vec::new();
     for route in request.routes {
-        if route.channel_id.is_empty() { continue; }
+        if route.channel_id.is_empty() {
+            continue;
+        }
         channels.push(tjarvis_db::NewTranslationGroupChannel {
             channel_id: route.channel_id,
             language: "en".to_string(), // placeholder
@@ -12032,7 +12127,11 @@ async fn update_translation_mesh(
     }
 
     if channels.len() < 2 {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "need at least 2 channels"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "need at least 2 channels"})),
+        )
+            .into_response();
     }
 
     match tjarvis_db::create_translation_group(
@@ -12044,8 +12143,14 @@ async fn update_translation_mesh(
     )
     .await
     {
-        Ok(_) => Json(json!({ "success": true, "message": "Translation mesh updated" })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+        Ok(_) => {
+            Json(json!({ "success": true, "message": "Translation mesh updated" })).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
     }
 }
 
@@ -12064,9 +12169,9 @@ async fn schedule_event(
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
-    
+
     let actor_user_id = read_admin_session(&state, &headers).map(|s| s.user_id);
-    
+
     let new_announcement = tjarvis_db::NewScheduledAnnouncement {
         guild_id: &request.guild_id,
         channel_id: "000000000000000000", // placeholder
@@ -12077,6 +12182,10 @@ async fn schedule_event(
 
     match tjarvis_db::create_scheduled_announcement(&state.pool, new_announcement).await {
         Ok(_) => Json(json!({ "success": true, "message": "Event scheduled" })).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
     }
 }

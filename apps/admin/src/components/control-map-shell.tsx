@@ -15,12 +15,14 @@ import { Footer } from "@/components/shared/footer";
 import { DesktopSidebar } from "@/components/shell/desktop-sidebar";
 import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
 import { PageHeader } from "@/components/shell/page-header";
+import { AccessSettingsPage } from "@/components/settings/access-settings-page";
 import { UserSettingsPage } from "@/components/settings/user-settings-page";
 import { MissionStudiosPage } from "@/components/modules/mission-studios-page";
 import { PlanningModulePage } from "@/components/modules/planning-module-page";
 import { StudioPage } from "@/components/studio/studio-page";
 import { GuidePage } from "@/components/console/guide-page";
 import { OverviewPage } from "@/components/console/overview-page";
+import styles from "@/components/control-map-shell.module.css";
 
 import type { ModuleItem } from "@/components/data/modules-data";
 
@@ -49,7 +51,13 @@ async function getAdminSession() {
   }
 }
 
-export function ControlMapShell({ route }: { route?: string }) {
+export function ControlMapShell({
+  route,
+  initialSession = signedOutAdminSession,
+}: {
+  route?: string;
+  initialSession?: AdminSession;
+}) {
   const pathname = usePathname();
   const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
   const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
@@ -61,7 +69,7 @@ export function ControlMapShell({ route }: { route?: string }) {
   const { data: adminSession = signedOutAdminSession, isFetching: sessionFetching } = useQuery({
     queryKey: ["admin-session"],
     queryFn: getAdminSession,
-    initialData: signedOutAdminSession,
+    initialData: initialSession,
     staleTime: 30_000,
     retry: false,
   });
@@ -73,7 +81,7 @@ export function ControlMapShell({ route }: { route?: string }) {
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <MobileAppBar overview={data} session={adminSession} returnTo={returnTo} isSessionFetching={sessionFetching} />
-      <div className="admin-shell">
+      <div className={styles.shell}>
         <DesktopSidebar
           overview={data}
           activeRoute={routeKey}
@@ -81,7 +89,7 @@ export function ControlMapShell({ route }: { route?: string }) {
           returnTo={returnTo}
           isSessionFetching={sessionFetching}
         />
-        <main className="admin-main">
+        <main className={styles.main}>
           <PageHeader
             overview={data}
             title={pageTitle}
@@ -90,12 +98,12 @@ export function ControlMapShell({ route }: { route?: string }) {
             isFetching={isFetching}
           />
           <motion.div
-            className="admin-content"
+            className={styles.content}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
           >
-            {renderPage(routeKey, data, activeModule)}
+            {renderPage(routeKey, data, adminSession, activeModule)}
           </motion.div>
           <Footer />
         </main>
@@ -105,7 +113,12 @@ export function ControlMapShell({ route }: { route?: string }) {
   );
 }
 
-function renderPage(routeKey: string, overview: AdminOverview, activeModule?: ModuleItem) {
+function renderPage(
+  routeKey: string,
+  overview: AdminOverview,
+  adminSession: AdminSession,
+  activeModule?: ModuleItem
+) {
   const studio = findStudioForRoute(routeKey);
   if (routeKey === "overview") {
     return <OverviewPage overview={overview} />;
@@ -119,8 +132,11 @@ function renderPage(routeKey: string, overview: AdminOverview, activeModule?: Mo
   if (routeKey === "user-settings") {
     return <UserSettingsPage overview={overview} />;
   }
+  if (routeKey === "settings") {
+    return <AccessSettingsPage overview={overview} session={adminSession} />;
+  }
   if (studio) {
-    return <StudioPage studio={studio} overview={overview} />;
+    return <StudioPage studio={studio} overview={overview} session={adminSession} />;
   }
   if (activeModule) {
     return <PlanningModulePage moduleItem={activeModule} />;

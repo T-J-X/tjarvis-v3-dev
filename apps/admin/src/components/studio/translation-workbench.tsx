@@ -6,7 +6,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Textarea } from "@/components/ui/textarea";
 import type { AdminOverview } from "@/lib/admin-types";
+import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, type ReadinessState } from "@/components/shared/status";
+
+import styles from "./studio-workbench.module.css";
 
 type ApiResult<T> = {
   ok: boolean;
@@ -79,31 +82,31 @@ export function TranslationMeshWorkbench({ overview }: { overview: AdminOverview
     : languageOptions.find((language) => language !== safeSource) ?? languageOptions[0] ?? "fr";
 
   return (
-    <div className="translation-workbench" data-testid="translation-workbench">
-      <section className="translation-live-panel">
-        <div className="translation-panel-head">
+    <div className={cn(styles.workbench, styles.translationWorkbench)} data-testid="translation-workbench">
+      <section className={styles.livePanel}>
+        <div className={styles.panelHead}>
           <div>
             <p className="context-label">Live Rust Mesh</p>
             <h3>Current channel graph</h3>
           </div>
           <StatusPill state={mesh.groupsState}>{mesh.groupsStatusLabel}</StatusPill>
         </div>
-        <div className="translation-stat-grid">
+        <div className={styles.statGrid}>
           <TranslationStat label="Mesh groups" value={String(mesh.groups.length)} state={mesh.groupsState} />
           <TranslationStat label="Languages" value={String(mesh.languageOptions.length)} state="ready" />
           <TranslationStat label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
         </div>
-        <div className="translation-group-list">
+        <div className={styles.itemList}>
           {mesh.groups.length > 0 ? (
             mesh.groups.map((item) => (
-              <article className="translation-group-card" key={item.group.id}>
+              <article className={styles.itemCard} key={item.group.id}>
                 <div>
                   <strong>{item.group.name}</strong>
                   <StatusPill state={item.group.enabled ? "ready" : "watch"}>
                     {item.group.enabled ? "Enabled" : "Disabled"}
                   </StatusPill>
                 </div>
-                <div className="translation-channel-row">
+                <div className={styles.channelRow}>
                   {item.channels.map((channel) => (
                     <span key={`${item.group.id}-${channel.channel_id}`}>
                       <b>{channel.language.toUpperCase()}</b>
@@ -114,7 +117,7 @@ export function TranslationMeshWorkbench({ overview }: { overview: AdminOverview
               </article>
             ))
           ) : (
-            <article className="translation-empty-card">
+            <article className={styles.emptyCard}>
               <AlertTriangleIcon />
               <span>No mesh groups are visible from the Rust API.</span>
             </article>
@@ -122,19 +125,19 @@ export function TranslationMeshWorkbench({ overview }: { overview: AdminOverview
         </div>
       </section>
 
-      <section className="translation-live-panel">
-        <div className="translation-panel-head">
+      <section className={styles.livePanel}>
+        <div className={styles.panelHead}>
           <div>
             <p className="context-label">Configure Preview</p>
             <h3>Plan the next dry-run test</h3>
           </div>
           <StatusPill state="dry-run">Local only</StatusPill>
         </div>
-        <div className="translation-config-grid">
+        <div className={styles.configGrid}>
           <label>
             <span>Source language</span>
             <select
-              className="translation-select"
+              className={styles.select}
               data-testid="translation-source-language"
               value={safeSource}
               onChange={(event) => setSourceLanguage(event.target.value)}
@@ -149,7 +152,7 @@ export function TranslationMeshWorkbench({ overview }: { overview: AdminOverview
           <label>
             <span>Target language</span>
             <select
-              className="translation-select"
+              className={styles.select}
               data-testid="translation-target-language"
               value={safeTarget}
               onChange={(event) => setTargetLanguage(event.target.value)}
@@ -162,7 +165,7 @@ export function TranslationMeshWorkbench({ overview }: { overview: AdminOverview
             </select>
           </label>
         </div>
-        <div className="translation-proof-note">
+        <div className={styles.proofNote}>
           <LockKeyholeIcon />
           <p>
             Saving routes and running the Rust translation test endpoint require a signed-in owner session. This panel
@@ -180,16 +183,16 @@ export function TranslationMeshPreview({ overview }: { overview: AdminOverview }
   const [targetLanguage, setTargetLanguage] = useState(mesh.languageOptions.includes("fr") ? "fr" : mesh.languageOptions[1] ?? "fr");
 
   return (
-    <div className="translation-preview-panel" data-testid="translation-preview-panel">
-      <section className="translation-live-panel">
-        <div className="translation-panel-head">
+    <div className={cn(styles.previewPanel, styles.translationPreviewPanel)} data-testid="translation-preview-panel">
+      <section className={styles.livePanel}>
+        <div className={styles.panelHead}>
           <div>
             <p className="context-label">Discord Preview</p>
             <h3>Owner-facing fanout preview</h3>
           </div>
           <StatusPill state={mesh.providerState}>{mesh.providerLabel}</StatusPill>
         </div>
-        <label className="translation-message-field">
+        <label className={styles.messageField}>
           <span>Sample source message</span>
           <Textarea
             data-testid="translation-preview-message"
@@ -197,10 +200,10 @@ export function TranslationMeshPreview({ overview }: { overview: AdminOverview }
             onChange={(event) => setMessage(event.target.value)}
           />
         </label>
-        <label className="translation-inline-select">
+        <label className={styles.inlineSelect}>
           <span>Preview target</span>
           <select
-            className="translation-select"
+            className={styles.select}
             data-testid="translation-preview-target"
             value={targetLanguage}
             onChange={(event) => setTargetLanguage(event.target.value)}
@@ -214,12 +217,12 @@ export function TranslationMeshPreview({ overview }: { overview: AdminOverview }
         </label>
       </section>
 
-      <section className="discord-preview-card" aria-label="Translation Discord preview">
-        <div className="discord-message source">
+      <section className={styles.discordPreviewCard} aria-label="Translation Discord preview">
+        <div className={styles.discordMessage}>
           <strong>Member in #{mesh.primaryChannelLabel}</strong>
           <p>{message}</p>
         </div>
-        <div className="discord-message translated">
+        <div className={cn(styles.discordMessage, styles.translated)}>
           <strong>TJARVIS Translation Webhook</strong>
           <p>
             [{targetLanguage.toUpperCase()} dry-run preview] {message}
@@ -258,10 +261,10 @@ export function TranslationMeshProof({ overview }: { overview: AdminOverview }) 
   ] satisfies Array<{ label: string; detail: string; state: ReadinessState }>;
 
   return (
-    <div className="translation-proof-panel" data-testid="translation-proof-panel">
-      <div className="translation-proof-grid">
+    <div className={styles.proofPanel} data-testid="translation-proof-panel">
+      <div className={styles.proofGrid}>
         {proofRows.map((row) => (
-          <article className="translation-proof-card" key={row.label}>
+          <article className={styles.proofCard} key={row.label}>
             <StatusIcon state={row.state} />
             <div>
               <strong>{row.label}</strong>
@@ -271,7 +274,7 @@ export function TranslationMeshProof({ overview }: { overview: AdminOverview }) 
           </article>
         ))}
       </div>
-      <div className="translation-proof-note">
+      <div className={styles.proofNote}>
         <RadioTowerIcon />
         <p>
           Next safe step: complete Discord OAuth, run the mesh doctor, then execute one controlled dry-run translation
@@ -284,7 +287,7 @@ export function TranslationMeshProof({ overview }: { overview: AdminOverview }) 
 
 function TranslationStat({ label, value, state }: { label: string; value: string; state: ReadinessState }) {
   return (
-    <span>
+    <span className={styles.statCell}>
       <StatusIcon state={state} />
       <b>{value}</b>
       <small>{label}</small>

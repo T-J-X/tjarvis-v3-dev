@@ -1,17 +1,33 @@
-const DEFAULT_RUST_BASE_URL = "http://100.72.197.69:8787/";
+const DEFAULT_RUST_BASE_URL = "http://127.0.0.1:8787/";
+
+function normalizeBaseUrl(value: string) {
+  return value.endsWith("/") ? value : `${value}/`;
+}
+
+export function normalizeRustApiBase(value: string) {
+  const url = new URL(normalizeBaseUrl(value));
+  const path = url.pathname.replace(/\/+$/g, "");
+
+  if (!path || path === "/") {
+    url.pathname = "/api/";
+  } else if (path.endsWith("/api")) {
+    url.pathname = `${path}/`;
+  } else {
+    url.pathname = `${path}/api/`;
+  }
+
+  url.search = "";
+  url.hash = "";
+  return url.toString();
+}
 
 export function rustBaseUrl() {
   const configured = process.env.TJARVIS_RUST_BASE_URL ?? DEFAULT_RUST_BASE_URL;
-  return configured.endsWith("/") ? configured : `${configured}/`;
+  return normalizeBaseUrl(configured);
 }
 
 export function rustApiBaseUrl() {
-  const configured = process.env.TJARVIS_API_BASE_URL;
-  if (configured) {
-    return configured.endsWith("/") ? configured : `${configured}/`;
-  }
-
-  return new URL("api/", rustBaseUrl()).toString();
+  return normalizeRustApiBase(process.env.TJARVIS_API_BASE_URL ?? rustBaseUrl());
 }
 
 export function buildRustUrl(path: string, baseUrl = rustBaseUrl()) {
@@ -19,13 +35,27 @@ export function buildRustUrl(path: string, baseUrl = rustBaseUrl()) {
   return new URL(cleanPath, baseUrl);
 }
 
+export function rustProxyHeaders(request: Request) {
+  const incoming = new URL(request.url);
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+
+  if (!headers.has("x-forwarded-host")) {
+    headers.set("x-forwarded-host", incoming.host);
+  }
+  if (!headers.has("x-forwarded-proto")) {
+    headers.set("x-forwarded-proto", incoming.protocol.replace(/:$/, ""));
+  }
+
+  return headers;
+}
+
 export async function proxyRustRequest(request: Request, path: string, baseUrl = rustBaseUrl()) {
   const incoming = new URL(request.url);
   const target = buildRustUrl(path, baseUrl);
   target.search = incoming.search;
 
-  const headers = new Headers(request.headers);
-  headers.delete("host");
+  const headers = rustProxyHeaders(request);
 
   const response = await fetch(target, {
     method: request.method,

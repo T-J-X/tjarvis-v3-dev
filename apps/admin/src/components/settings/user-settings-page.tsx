@@ -2,11 +2,14 @@ import * as React from "react";
 import Link from "next/link";
 
 import type { AdminOverview } from "@/lib/admin-types";
+import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { StatusPill } from "@/components/shared/status";
+
+import styles from "./settings-page.module.css";
 
 export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
   const [density, setDensity] = React.useState("comfortable");
@@ -14,8 +17,8 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
   const [landing, setLanding] = React.useState("console");
 
   return (
-    <div className="settings-workspace">
-      <section className="settings-hero">
+    <div className={styles.workspace}>
+      <section className={styles.hero}>
         <div>
           <h2>User settings</h2>
           <p>
@@ -23,8 +26,8 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             authenticated API is promoted.
           </p>
         </div>
-        <div className="settings-profile-card">
-          <Avatar size="lg" className="brand-avatar">
+        <div className={styles.profileCard}>
+          <Avatar size="lg" className={styles.brandAvatar}>
             <AvatarFallback>TJX</AvatarFallback>
           </Avatar>
           <span>
@@ -37,8 +40,8 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
         </div>
       </section>
 
-      <section className="settings-grid">
-        <Card className="settings-card">
+      <section className={styles.grid}>
+        <Card className={styles.card}>
           <CardHeader>
             <CardTitle>Console density</CardTitle>
             <CardDescription>Choose how tight the owner console feels on repeated daily use.</CardDescription>
@@ -49,7 +52,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               value={density}
               onValueChange={(value) => value && setDensity(value)}
               variant="outline"
-              className="settings-toggle"
+              className={styles.toggle}
               aria-label="Console density"
             >
               <ToggleGroupItem value="compact">Compact</ToggleGroupItem>
@@ -59,7 +62,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
           </CardContent>
         </Card>
 
-        <Card className="settings-card">
+        <Card className={styles.card}>
           <CardHeader>
             <CardTitle>Motion</CardTitle>
             <CardDescription>Keep animation useful and quick, with a quieter option when needed.</CardDescription>
@@ -70,7 +73,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               value={motionLevel}
               onValueChange={(value) => value && setMotionLevel(value)}
               variant="outline"
-              className="settings-toggle"
+              className={styles.toggle}
               aria-label="Motion level"
             >
               <ToggleGroupItem value="reduced">Reduced</ToggleGroupItem>
@@ -80,7 +83,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
           </CardContent>
         </Card>
 
-        <Card className="settings-card">
+        <Card className={styles.card}>
           <CardHeader>
             <CardTitle>Default landing</CardTitle>
             <CardDescription>Pick the first surface after opening the admin console.</CardDescription>
@@ -91,7 +94,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               value={landing}
               onValueChange={(value) => value && setLanding(value)}
               variant="outline"
-              className="settings-toggle"
+              className={styles.toggle}
               aria-label="Default landing"
             >
               <ToggleGroupItem value="console">Console</ToggleGroupItem>
@@ -101,25 +104,25 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
           </CardContent>
         </Card>
 
-        <Card className="settings-card settings-card-wide">
+        <Card className={cn(styles.card, styles.wideCard)}>
           <CardHeader>
             <CardTitle>Access and session</CardTitle>
             <CardDescription>Owner identity, Discord session state, and safe-mode posture.</CardDescription>
           </CardHeader>
-          <CardContent className="settings-summary">
-            <span>
+          <CardContent className={styles.summary}>
+            <span className={styles.summaryCell}>
               <b>Owner</b>
               <small>TJX</small>
             </span>
-            <span>
+            <span className={styles.summaryCell}>
               <b>Guild</b>
               <small>{overview.guildName}</small>
             </span>
-            <span>
+            <span className={styles.summaryCell}>
               <b>Mode</b>
               <small>{overview.writeMode === "live" ? "Live gated" : "Dry-run protected"}</small>
             </span>
-            <span>
+            <span className={styles.summaryCell}>
               <b>Data</b>
               <small>{overview.apiMode === "rust" ? "Server" : "Preview"}</small>
             </span>

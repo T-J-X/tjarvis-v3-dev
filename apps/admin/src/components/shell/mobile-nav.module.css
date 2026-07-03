@@ -1,0 +1,137 @@
+.appBar {
+  display: none;
+}
+
+.bottomNav {
+  display: none;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.title strong {
+  display: block;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-family: var(--font-heading), "Manrope", "Manrope Fallback", ui-sans-serif, system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title span {
+  display: block;
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .appBar {
+    position: sticky;
+    z-index: 40;
+    top: 0;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto auto auto;
+    min-height: 56px;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--glass-border);
+    background:
+      linear-gradient(180deg, oklch(1 0 0 / 5%), oklch(1 0 0 / 1%)),
+      var(--surface-0);
+    box-shadow: 0 12px 34px oklch(0 0 0 / 24%);
+    padding: max(6px, env(safe-area-inset-top)) 10px 6px;
+    backdrop-filter: blur(var(--glass-blur-lg));
+    -webkit-backdrop-filter: blur(var(--glass-blur-lg));
+  }
+
+  .appBar [data-size="icon-lg"],
+  .appBar [data-slot="dropdown-menu-trigger"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .bottomNav {
+    position: fixed;
+    z-index: 35;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 10px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    border: 1px solid var(--glass-border);
+    border-radius: 16px;
+    background:
+      linear-gradient(180deg, oklch(0.17 0.024 275), oklch(0.105 0.026 280));
+    box-shadow: var(--shadow-float);
+    padding: 6px;
+    backdrop-filter: blur(var(--glass-blur-lg));
+    -webkit-backdrop-filter: blur(var(--glass-blur-lg));
+  }
+
+  .bottomItem {
+    display: grid;
+    min-width: 0;
+    min-height: 48px;
+    place-items: center;
+    border-radius: 12px;
+    color: var(--text-dim);
+    font-size: 10px;
+    font-weight: var(--weight-semibold);
+    transition:
+      background var(--duration-fast) var(--ease-out-expo),
+      box-shadow var(--duration-fast) var(--ease-out-expo),
+      color var(--duration-fast) var(--ease-out-expo);
+  }
+
+  .bottomItem span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bottomItem svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .bottomItemActive {
+    background:
+      linear-gradient(180deg, oklch(0.68 0.19 290 / 15%), oklch(0.78 0.14 195 / 6%)),
+      var(--surface-1);
+    color: var(--accent-cyan);
+    box-shadow: 0 0 20px oklch(0.68 0.19 290 / 13%);
+  }
+}
+
+@media (max-width: 560px) {
+  .appBar {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+  }
+
+  .title span,
+  .appBar > :global(.status-pill),
+  .appBar > [data-slot="button"][data-variant="outline"],
+  .appBar > [data-slot="dropdown-menu-trigger"] {
+    display: none !important;
+  }
+}
+
+@media (max-width: 360px) {
+  .bottomItem span {
+    font-size: 10px;
+  }
+}

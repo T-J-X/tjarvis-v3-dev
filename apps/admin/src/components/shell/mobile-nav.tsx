@@ -9,6 +9,7 @@ import { DiscordSessionButton } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { OwnerMenu } from "@/components/shell/owner-menu";
 import { cn } from "@/lib/utils";
+import styles from "./mobile-nav.module.css";
 
 export function MobileAppBar({
   overview,
@@ -22,9 +23,9 @@ export function MobileAppBar({
   isSessionFetching: boolean;
 }) {
   return (
-    <header className="mobile-appbar">
+    <header className={styles.appBar}>
       <ModuleDrawer overview={overview} trigger="menu" />
-      <Link href="/admin" className="mobile-title">
+      <Link href="/admin" className={styles.title}>
         <strong>TJARVIS V3</strong>
         <span>{overview.guildName}</span>
       </Link>
@@ -45,14 +46,14 @@ export function MobileAppBar({
 
 export function MobileBottomNav({ activeRoute }: { activeRoute: string }) {
   return (
-    <nav className="mobile-bottom-nav" aria-label="Primary mobile navigation">
+    <nav className={styles.bottomNav} aria-label="Primary mobile navigation">
       {primaryAreas.map((item) => {
         const Icon = item.icon;
         return (
           <Link
             href={item.href}
             key={item.id}
-            className={cn("mobile-bottom-item", primaryActive(item.id, activeRoute) && "is-active")}
+            className={cn(styles.bottomItem, primaryActive(item.id, activeRoute) && styles.bottomItemActive)}
           >
             <Icon />
             <span>{item.label}</span>

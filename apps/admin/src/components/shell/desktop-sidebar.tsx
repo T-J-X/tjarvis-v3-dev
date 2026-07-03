@@ -9,6 +9,7 @@ import { StatusIcon } from "@/components/shared/status";
 import { DiscordSessionCard } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { cn } from "@/lib/utils";
+import styles from "./desktop-sidebar.module.css";
 
 export function DesktopSidebar({
   overview,
@@ -24,9 +25,9 @@ export function DesktopSidebar({
   isSessionFetching: boolean;
 }) {
   return (
-    <aside className="desktop-sidebar">
-      <Link href="/admin" className="brand-lockup" aria-label="TJARVIS admin home">
-        <Avatar size="lg" className="brand-avatar">
+    <aside className={styles.sidebar}>
+      <Link href="/admin" className={styles.brand} aria-label="TJARVIS admin home">
+        <Avatar size="lg" className={styles.brandAvatar}>
           <AvatarFallback>TJ</AvatarFallback>
         </Avatar>
         <span>
@@ -37,14 +38,14 @@ export function DesktopSidebar({
 
       <ModuleDrawer enableShortcut overview={overview} trigger="search" />
 
-      <nav className="primary-nav" aria-label="Primary admin navigation">
+      <nav className={styles.nav} aria-label="Primary admin navigation">
         {primaryAreas.map((item) => {
           const Icon = item.icon;
           return (
             <Link
               href={item.href}
               key={item.id}
-              className={cn("primary-nav-item", primaryActive(item.id, activeRoute) && "is-active")}
+              className={cn(styles.navItem, primaryActive(item.id, activeRoute) && styles.active)}
             >
               <Icon />
               <span>
@@ -56,7 +57,7 @@ export function DesktopSidebar({
         })}
       </nav>
 
-      <div className="sidebar-status">
+      <div className={styles.statusCard}>
         <StatusIcon state="ready" />
         <div>
           <strong>Bot connected</strong>
@@ -71,8 +72,8 @@ export function DesktopSidebar({
         isFetching={isSessionFetching}
       />
 
-      <Link href="/admin/user-settings" className="sidebar-account" aria-label="Open user settings">
-        <Avatar className="brand-avatar">
+      <Link href="/admin/user-settings" className={styles.account} aria-label="Open user settings">
+        <Avatar className={styles.brandAvatar}>
           <AvatarFallback>TJX</AvatarFallback>
         </Avatar>
         <div>

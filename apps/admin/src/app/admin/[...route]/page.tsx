@@ -1,13 +1,23 @@
 import { ControlMapShell } from "@/components/control-map-shell";
+import {
+  adminRouteReturnTo,
+  requireServerAdminSession,
+  type AdminSearchParams,
+} from "@/lib/admin-session-server";
 
 type AdminRoutePageProps = {
   params: Promise<{
     route?: string[];
   }>;
+  searchParams?: Promise<AdminSearchParams>;
 };
 
-export default async function AdminRoutePage({ params }: AdminRoutePageProps) {
-  const { route = [] } = await params;
+export const dynamic = "force-dynamic";
 
-  return <ControlMapShell route={route.join("/")} />;
+export default async function AdminRoutePage({ params, searchParams }: AdminRoutePageProps) {
+  const { route = [] } = await params;
+  const query = (await searchParams) ?? {};
+  const session = await requireServerAdminSession(adminRouteReturnTo(route, query));
+
+  return <ControlMapShell route={route.join("/")} initialSession={session} />;
 }

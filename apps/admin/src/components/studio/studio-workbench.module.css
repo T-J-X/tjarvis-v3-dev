@@ -1,0 +1,444 @@
+.workbench,
+.previewPanel,
+.proofPanel {
+  display: grid;
+  gap: 12px;
+}
+
+.translationWorkbench {
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.7fr);
+}
+
+.translationPreviewPanel {
+  grid-template-columns: minmax(0, 0.9fr) minmax(300px, 1fr);
+}
+
+.eventsWorkbench {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.8fr);
+}
+
+.eventsPreviewPanel {
+  grid-template-columns: minmax(0, 0.85fr) minmax(300px, 1fr);
+}
+
+.livePanel,
+.discordPreviewCard,
+.proofCard,
+.eventsDiscordCard {
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, var(--studio-tint), transparent 64%),
+    rgba(255, 255, 255, 0.035);
+  padding: 12px;
+}
+
+.panelHead,
+.proofCard {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panelHead h3,
+.proofCard strong {
+  margin: 2px 0 0;
+  color: var(--text-strong);
+  font-size: 16px;
+  font-weight: var(--weight-bold);
+}
+
+.statGrid,
+.configGrid,
+.proofGrid {
+  display: grid;
+  gap: 9px;
+}
+
+.statGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
+}
+
+.sourceForm,
+.actionConsole {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.14);
+  padding: 12px;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fullSpan {
+  grid-column: 1 / -1;
+}
+
+.buttonRow,
+.actionButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sourceTable,
+.eventTable {
+  margin-top: 12px;
+}
+
+.textPickButton {
+  display: grid;
+  max-width: min(360px, 48vw);
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+}
+
+.textPickButton strong {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.textPickButton small {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+}
+
+.panelSubhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.panelSubhead span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.payloadEditor {
+  min-height: 190px;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.resultAlert,
+.emptyState {
+  margin-top: 12px;
+}
+
+.previewEventDetails {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  padding: 12px;
+}
+
+.previewEventDetails strong {
+  color: var(--text-strong);
+  font-size: 16px;
+}
+
+.previewEventDetails span,
+.previewEventDetails small {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.previewEventDetails p {
+  margin: 0;
+  color: var(--text-body);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.statCell,
+.emptyCard {
+  display: grid;
+  min-height: 76px;
+  align-content: center;
+  gap: 4px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  padding: 10px;
+}
+
+.statCell b {
+  color: var(--text-strong);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.statCell small,
+.itemCard small,
+.proofCard p,
+.proofNote p,
+.discordMessage small,
+.messageField span,
+.inlineSelect span,
+.configGrid label > span,
+.eventsDiscordMessage small,
+.eventsDiscordMessage span {
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.itemList {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.itemCard,
+.emptyCard {
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  padding: 10px;
+}
+
+.itemCard > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.itemCard strong {
+  color: var(--text-strong);
+  font-size: 14px;
+}
+
+.weekStrip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.weekStrip span {
+  display: grid;
+  min-height: 72px;
+  align-content: center;
+  gap: 4px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  padding: 9px;
+}
+
+.weekStrip .hasEvent {
+  border-color: color-mix(in srgb, var(--studio-accent), transparent 58%);
+  background: color-mix(in srgb, var(--studio-accent), transparent 88%);
+}
+
+.weekStrip b {
+  color: var(--text-strong);
+  font-size: 13px;
+}
+
+.weekStrip small {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.channelRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.channelRow span {
+  display: grid;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--studio-accent), transparent 72%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-accent), transparent 90%);
+  padding: 8px;
+}
+
+.channelRow b {
+  color: var(--studio-accent);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 12px;
+}
+
+.configGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 12px;
+}
+
+.configGrid label,
+.messageField,
+.inlineSelect {
+  display: grid;
+  gap: 6px;
+}
+
+.select {
+  min-height: 40px;
+  min-width: 0;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-strong);
+  font: inherit;
+  padding: 8px 10px;
+}
+
+.messageField {
+  margin-top: 12px;
+}
+
+.inlineSelect {
+  width: min(220px, 100%);
+  margin-top: 10px;
+}
+
+.proofNote {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  margin-top: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-amber), transparent 72%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-amber), transparent 91%);
+  padding: 10px;
+}
+
+.proofNote svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent-amber);
+}
+
+.proofNote p,
+.proofCard p {
+  margin: 0;
+}
+
+.discordPreviewCard,
+.eventsDiscordCard {
+  display: grid;
+  align-content: center;
+  gap: 10px;
+  min-height: 280px;
+}
+
+.discordMessage,
+.eventsDiscordMessage {
+  display: grid;
+  gap: 6px;
+  max-width: 92%;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  padding: 12px;
+}
+
+.translated {
+  justify-self: end;
+  border-color: color-mix(in srgb, var(--studio-accent), transparent 64%);
+  background: color-mix(in srgb, var(--studio-accent), transparent 88%);
+}
+
+.discordMessage strong,
+.eventsDiscordMessage strong {
+  color: var(--text-strong);
+  font-size: 13px;
+}
+
+.discordMessage p,
+.eventsDiscordMessage p {
+  margin: 0;
+  color: var(--text-body);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.eventsDiscordMessage {
+  border-color: color-mix(in srgb, var(--studio-accent), transparent 64%);
+  background: color-mix(in srgb, var(--studio-accent), transparent 88%);
+}
+
+.eventsDiscordMessage p {
+  color: var(--text-strong);
+  font-weight: var(--weight-bold);
+}
+
+.proofGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.proofCard {
+  align-items: center;
+}
+
+.proofCard > div {
+  min-width: 0;
+}
+
+@media (max-width: 1260px) {
+  .translationWorkbench,
+  .translationPreviewPanel,
+  .eventsWorkbench,
+  .eventsPreviewPanel {
+    grid-template-columns: 1fr;
+  }
+
+  .proofGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .statGrid,
+  .configGrid,
+  .channelRow,
+  .formGrid,
+  .proofGrid,
+  .weekStrip {
+    grid-template-columns: 1fr;
+  }
+
+  .textPickButton {
+    max-width: 68vw;
+  }
+
+  .discordPreviewCard {
+    min-height: 220px;
+  }
+
+  .discordMessage,
+  .eventsDiscordMessage {
+    max-width: 100%;
+  }
+}

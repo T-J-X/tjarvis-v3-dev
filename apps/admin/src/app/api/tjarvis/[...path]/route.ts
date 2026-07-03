@@ -1,5 +1,5 @@
 import { mockAdminOverview } from "@/lib/mock-admin-data";
-import { rustApiBaseUrl } from "@/lib/rust-proxy";
+import { rustApiBaseUrl, rustProxyHeaders } from "@/lib/rust-proxy";
 
 type RouteContext = {
   params: Promise<{
@@ -37,8 +37,7 @@ async function proxy(request: Request, context: RouteContext) {
   const path = params.path?.join("/") ?? "";
   const target = await getTargetUrl(request, context);
 
-  const headers = new Headers(request.headers);
-  headers.delete("host");
+  const headers = rustProxyHeaders(request);
 
   try {
     const response = await fetch(target, {
@@ -49,7 +48,13 @@ async function proxy(request: Request, context: RouteContext) {
       duplex: "half",
     } as RequestInit);
 
-    if (request.method === "GET" && path === "admin/overview" && !response.ok) {
+    if (
+      request.method === "GET" &&
+      path === "admin/overview" &&
+      !response.ok &&
+      response.status !== 401 &&
+      response.status !== 403
+    ) {
       return previewOverviewResponse({
         headers: {
           "x-tjarvis-proxy-status": String(response.status),
@@ -57,20 +62,21 @@ async function proxy(request: Request, context: RouteContext) {
       });
     }
 
-    return response;
-  } catch (error) {
-    if (request.method === "GET" && path === "admin/overview") {
-      return previewOverviewResponse({
-        headers: {
-          "x-tjarvis-proxy-error": error instanceof Error ? error.name : "ProxyError",
-        },
-      });
-    }
+    const responseHeaders = new Headers(response.headers);
+    responseHeaders.delete("content-encoding");
+    responseHeaders.delete("content-length");
 
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeaders,
+    });
+  } catch (error) {
     return Response.json(
       {
         error: "TJARVIS Rust API request failed.",
         path,
+        code: error instanceof Error ? error.name : "ProxyError",
       },
       { status: 502 }
     );
