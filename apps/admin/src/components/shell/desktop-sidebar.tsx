@@ -61,7 +61,7 @@ export function DesktopSidebar({
         <StatusIcon state="ready" />
         <div>
           <strong>Bot connected</strong>
-          <small>{overview.writeMode === "live" ? "Live mode armed" : "Dry-run protected"}</small>
+          <small>{overview.writeMode === "live" ? "Live Discord armed" : "Test mode protected"}</small>
         </div>
       </div>
 

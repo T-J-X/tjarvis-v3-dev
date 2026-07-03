@@ -50,10 +50,12 @@ export type ModuleItem = {
 export type StudioTheme =
   | "translation"
   | "calendar"
+  | "identity"
   | "lifecycle"
   | "intake"
   | "roles"
   | "safety"
+  | "commands"
   | "readiness"
   | "ops";
 
@@ -164,7 +166,7 @@ export const moduleHubIds = [
   "commands",
 ] as const;
 
-export const studioHubIds = ["translation", "events", "welcome", "roles", "tickets", "safety"] as const;
+export const studioHubIds = ["translation", "events", "webhooks", "welcome", "roles", "tickets", "commands", "safety"] as const;
 
 export const primaryAreas: PrimaryArea[] = [
   { id: "overview", label: "Console", hint: "Today", href: "/admin", icon: LayoutDashboardIcon },
@@ -237,7 +239,7 @@ export const modules: ModuleItem[] = [
     category: "Automate",
     href: "/admin/events",
     icon: CalendarDaysIcon,
-    status: "dry-run",
+    status: "test-mode",
     benefit: "Import calendars, preview posts, and schedule reminders.",
     next: "Wire RSVP and scheduled-event sync before claiming parity.",
   },
@@ -248,7 +250,7 @@ export const modules: ModuleItem[] = [
     category: "Automate",
     href: "/admin/onboarding",
     icon: BellIcon,
-    status: "dry-run",
+    status: "test-mode",
     benefit: "Preview join, leave, and autorole flows.",
     next: "Prove live join/leave delivery from the gateway.",
   },
@@ -270,7 +272,7 @@ export const modules: ModuleItem[] = [
     category: "Members",
     href: "/admin/reaction-roles",
     icon: SparklesIcon,
-    status: "dry-run",
+    status: "test-mode",
     benefit: "Bind reactions to role grants and removals.",
     next: "Repair deleted messages and prove live role mutations.",
   },
@@ -314,7 +316,7 @@ export const modules: ModuleItem[] = [
     category: "Staff",
     href: "/admin/tickets",
     icon: TicketIcon,
-    status: "dry-run",
+    status: "test-mode",
     benefit: "Open support intake and staff routing workflows.",
     next: "Create private channels/threads, transcripts, and reopen flow.",
   },
@@ -336,7 +338,7 @@ export const modules: ModuleItem[] = [
     category: "Staff",
     href: "/admin/commands",
     icon: CommandIcon,
-    status: "dry-run",
+    status: "test-mode",
     benefit: "Render custom responses and aliases.",
     next: "Prove live channel responses with cooldowns.",
   },
@@ -370,7 +372,7 @@ export const modules: ModuleItem[] = [
     href: "/admin/modules",
     icon: ListChecksIcon,
     status: "watch",
-    benefit: "See what is active, dry-run, planned, or blocked.",
+    benefit: "See what is active, in test mode, planned, or blocked.",
     next: "Use statuses to pick the next completion slice.",
   },
   {
@@ -435,7 +437,7 @@ export const launchSteps = [
   { label: "Sync Server", detail: "Channels and roles", state: "ready" as const },
   { label: "Run Doctor", detail: "Permission preflight", state: "watch" as const },
   { label: "Choose Modules", detail: "Enable real workflows", state: "watch" as const },
-  { label: "Preview Output", detail: "Dry-run receipts", state: "dry-run" as const },
+  { label: "Preview Output", detail: "Test mode receipts", state: "test-mode" as const },
   { label: "Publish Safely", detail: "One controlled proof", state: "needs-proof" as const },
 ];
 
@@ -450,7 +452,7 @@ export const missionStudios: MissionStudio[] = [
     summary: "Map language channels, preserve speaker identity, mirror reactions, and inspect delivery receipts before live rollout.",
     primaryFact: "EN, FR, and DE routes need one controlled live proof.",
     actionLabel: "Open mesh controls",
-    proof: "Reaction mirrors are dry-run proven; live translated webhook output still needs a narrow test-guild smoke.",
+    proof: "Reaction mirrors are test mode proven; live translated webhook output still needs a narrow test-guild smoke.",
     metrics: [
       { label: "Mesh channels", value: "2" },
       { label: "Provider catalog", value: "50 languages" },
@@ -465,13 +467,13 @@ export const missionStudios: MissionStudio[] = [
     href: "/admin/events",
     moduleIds: ["events"],
     theme: "calendar",
-    status: "dry-run",
+    status: "test-mode",
     summary: "Schedule recurring events, reminders, role mentions, and Discord-style previews from one calendar workspace.",
     primaryFact: "Recurring posts and reminders exist; RSVP and scheduled-event sync remain unfinished.",
     actionLabel: "Open calendar studio",
-    proof: "Dry-run reminders are safe to inspect while Discord scheduled-event sync is still a future executor slice.",
+    proof: "Test mode reminders are safe to inspect while Discord scheduled-event sync is still a future executor slice.",
     metrics: [
-      { label: "Cadence", value: "Weekly ready" },
+      { label: "Cadence", value: "Daily + weekly" },
       { label: "Reminders", value: "Queued" },
       { label: "RSVP", value: "Planned" },
     ],
@@ -479,12 +481,31 @@ export const missionStudios: MissionStudio[] = [
     tools: ["Week planner", "Reminder queue", "Template preview"],
   },
   {
+    id: "webhooks",
+    title: "Posting Identities",
+    href: "/admin/webhooks",
+    moduleIds: ["webhooks"],
+    theme: "identity",
+    status: "watch",
+    summary: "Create Discord posting aliases, attach avatar URLs, test sends, and keep delivery receipts tied to Rust.",
+    primaryFact: "Alias posting is Rust-backed; live output remains gated by webhook health and write mode.",
+    actionLabel: "Open identity builder",
+    proof: "Each alias should be checked and test-sent before Event Studio or Translation Studio relies on it.",
+    metrics: [
+      { label: "Aliases", value: "Create + test" },
+      { label: "Avatars", value: "Stored" },
+      { label: "Receipts", value: "Rust logged" },
+    ],
+    stages: ["Pick channel", "Name alias", "Set avatar", "Generate webhook", "Send test"],
+    tools: ["Alias table", "Webhook generator", "Discord preview", "Delivery receipts"],
+  },
+  {
     id: "welcome",
     title: "Welcome Studio",
     href: "/admin/onboarding",
     moduleIds: ["onboarding"],
     theme: "intake",
-    status: "dry-run",
+    status: "test-mode",
     summary: "Shape first-touch messages, role checks, departure notes, and safe test output without hiding executor limits.",
     primaryFact: "Welcome previews are inspectable; live arrival and departure executor proof is still required.",
     actionLabel: "Open welcome studio",
@@ -494,7 +515,7 @@ export const missionStudios: MissionStudio[] = [
       { label: "Role check", value: "Guarded" },
       { label: "Live join", value: "Needs proof" },
     ],
-    stages: ["Pick channel", "Compose arrival", "Check roles", "Dry-run", "Prove join"],
+    stages: ["Pick channel", "Compose arrival", "Check roles", "Test mode", "Prove join"],
     tools: ["Message preview", "Role guard", "Departure receipt"],
   },
   {
@@ -509,7 +530,7 @@ export const missionStudios: MissionStudio[] = [
     actionLabel: "Open lifecycle studio",
     proof: "Keep this route visibly blocked until a test-guild publish/update smoke proves real Discord output.",
     metrics: [
-      { label: "Lifecycle", value: "Dry-run proven" },
+      { label: "Lifecycle", value: "Test mode proven" },
       { label: "Live publish", value: "Blocked" },
       { label: "Audit trail", value: "Ready" },
     ],
@@ -517,19 +538,38 @@ export const missionStudios: MissionStudio[] = [
     tools: ["Results board", "Winner audit", "Delivery receipts"],
   },
   {
+    id: "commands",
+    title: "Commands",
+    href: "/admin/commands",
+    moduleIds: ["commands"],
+    theme: "commands",
+    status: "test-mode",
+    summary: "Build custom responses, aliases, cooldown proof, and controlled test sends from one command builder.",
+    primaryFact: "Custom command records and alias endpoints are live; Discord response proof stays gated by test sends.",
+    actionLabel: "Open command builder",
+    proof: "A command should only be armed after the Rust renderer test returns clean output and delivery receipts are visible.",
+    metrics: [
+      { label: "Custom commands", value: "Rust-backed" },
+      { label: "Aliases", value: "Editable" },
+      { label: "Live response", value: "Test first" },
+    ],
+    stages: ["Draft response", "Map alias", "Render test", "Set cooldown", "Prove output"],
+    tools: ["Response builder", "Alias table", "Render tester"],
+  },
+  {
     id: "tickets",
     title: "Tickets",
     href: "/admin/tickets",
     moduleIds: ["tickets"],
     theme: "intake",
-    status: "dry-run",
+    status: "test-mode",
     summary: "Design intake forms, staff routing, private handoff, close state, and transcript proof from a support queue.",
-    primaryFact: "Forms and dry-run opens exist; Discord channel/thread lifecycle still needs executor proof.",
+    primaryFact: "Forms and test mode opens exist; Discord channel/thread lifecycle still needs executor proof.",
     actionLabel: "Open intake studio",
     proof: "No private ticket channel should be claimed until open, claim, close, archive, and transcript are proven.",
     metrics: [
       { label: "Forms", value: "Ready" },
-      { label: "Open flow", value: "Dry-run" },
+      { label: "Open flow", value: "Test mode" },
       { label: "Transcript", value: "Needed" },
     ],
     stages: ["Panel", "Form", "Queue", "Staff claim", "Transcript"],
@@ -543,11 +583,11 @@ export const missionStudios: MissionStudio[] = [
     theme: "roles",
     status: "needs-proof",
     summary: "Publish role menus, reaction bindings, hierarchy checks, repair flows, and reward routes from one role workbench.",
-    primaryFact: "Dry-run publish and reaction receipts exist; live mutation proof remains required.",
+    primaryFact: "Test mode publish and reaction receipts exist; live mutation proof remains required.",
     actionLabel: "Open role studio",
     proof: "Role hierarchy and Manage Roles checks stay first-class before any real mutation.",
     metrics: [
-      { label: "Panels", value: "Dry-run" },
+      { label: "Panels", value: "Test mode" },
       { label: "Reactions", value: "Queued" },
       { label: "Hierarchy", value: "Checked" },
     ],
@@ -562,11 +602,11 @@ export const missionStudios: MissionStudio[] = [
     theme: "safety",
     status: "needs-proof",
     summary: "Test rules, run permission Doctor, inspect escalation, and prove moderation executors safely.",
-    primaryFact: "Planning and dry-run paths exist; live moderation actions still need narrow proof.",
+    primaryFact: "Planning and test mode paths exist; live moderation actions still need narrow proof.",
     actionLabel: "Open safety studio",
     proof: "Every safety action must keep rate limits, permission preflight, hierarchy, and audit logs visible.",
     metrics: [
-      { label: "Rules", value: "Dry-run" },
+      { label: "Rules", value: "Test mode" },
       { label: "Cases", value: "Planned" },
       { label: "Live action", value: "Needs proof" },
     ],
@@ -638,8 +678,8 @@ export const taskFlows: TaskFlow[] = [
     title: "Run community tools",
     description: "Tickets, giveaways, polls, automod, and moderation without exposing unfinished internals first.",
     href: "/admin/tickets",
-    studioIds: ["tickets", "polls", "safety"],
-    moduleIds: ["commands"],
+    studioIds: ["tickets", "polls", "commands", "safety"],
+    moduleIds: [],
   },
   {
     id: "review-settings",
@@ -647,18 +687,20 @@ export const taskFlows: TaskFlow[] = [
     title: "Review and settings",
     description: "Logs, webhooks, backups, access, privacy, and quieter system controls.",
     href: "/admin/settings",
-    studioIds: ["ops"],
-    moduleIds: ["logs", "webhooks", "backups", "settings"],
+    studioIds: ["webhooks", "ops"],
+    moduleIds: ["logs", "backups", "settings"],
   },
 ];
 
 export const studioIcons: Record<StudioTheme, LucideIcon> = {
   translation: LanguagesIcon,
   calendar: CalendarDaysIcon,
+  identity: RadioTowerIcon,
   lifecycle: GiftIcon,
   intake: TicketIcon,
   roles: UserRoundCogIcon,
   safety: ShieldCheckIcon,
+  commands: CommandIcon,
   readiness: ShieldCheckIcon,
   ops: SettingsIcon,
 };

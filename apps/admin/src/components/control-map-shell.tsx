@@ -29,6 +29,7 @@ import type { ModuleItem } from "@/components/data/modules-data";
 import {
   findModule,
   findStudioForRoute,
+  isStudioWorkspaceRoute,
   normalizeRoute,
   pageDescriptionFor,
   pageTitleFor,
@@ -61,7 +62,7 @@ export function ControlMapShell({
   const pathname = usePathname();
   const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
   const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
-  const { data = mockAdminOverview, isFetching } = useQuery({
+  const { data = mockAdminOverview, isError: overviewError, isFetching } = useQuery({
     queryKey: ["admin-overview", mockAdminOverview.guildId],
     queryFn: () => getAdminOverview(mockAdminOverview.guildId),
     initialData: mockAdminOverview,
@@ -77,6 +78,7 @@ export function ControlMapShell({
   const activeModule = findModule(routeKey);
   const pageTitle = pageTitleFor(routeKey, activeModule);
   const pageDescription = pageDescriptionFor(routeKey, activeModule);
+  const apiUnavailable = overviewError || (!isFetching && data.apiMode !== "rust");
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -94,7 +96,7 @@ export function ControlMapShell({
             overview={data}
             title={pageTitle}
             description={pageDescription}
-            activeModule={activeModule}
+            apiUnavailable={apiUnavailable}
             isFetching={isFetching}
           />
           <motion.div
@@ -136,7 +138,14 @@ function renderPage(
     return <AccessSettingsPage overview={overview} session={adminSession} />;
   }
   if (studio) {
-    return <StudioPage studio={studio} overview={overview} session={adminSession} />;
+    return (
+      <StudioPage
+        studio={studio}
+        overview={overview}
+        session={adminSession}
+        mode={isStudioWorkspaceRoute(routeKey) ? "workspace" : "overview"}
+      />
+    );
   }
   if (activeModule) {
     return <PlanningModulePage moduleItem={activeModule} />;

@@ -21,6 +21,31 @@
   grid-template-columns: minmax(0, 0.85fr) minmax(300px, 1fr);
 }
 
+.postingWorkbench,
+.postingPreviewPanel {
+  grid-template-columns: minmax(0, 1.05fr) minmax(300px, 0.75fr);
+}
+
+.onboardingWorkbench,
+.onboardingPreviewPanel {
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.75fr);
+}
+
+.commandsWorkbench,
+.commandsPreviewPanel {
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.75fr);
+}
+
+.rolesWorkbench,
+.rolesPreviewPanel {
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.75fr);
+}
+
+.ticketsWorkbench,
+.ticketsPreviewPanel {
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.75fr);
+}
+
 .livePanel,
 .discordPreviewCard,
 .proofCard,
@@ -62,7 +87,8 @@
 }
 
 .sourceForm,
-.actionConsole {
+.actionConsole,
+.seriesComposer {
   display: grid;
   gap: 12px;
   margin-top: 12px;
@@ -80,6 +106,22 @@
 
 .fullSpan {
   grid-column: 1 / -1;
+}
+
+.meshChannelEditor {
+  display: grid;
+  gap: 10px;
+}
+
+.meshChannelDraft {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: stretch;
+  gap: 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 10px;
 }
 
 .buttonRow,
@@ -139,6 +181,15 @@
   font-family: var(--font-geist-mono), monospace;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.selectTrigger {
+  width: 100%;
+  min-height: 40px;
+  justify-content: space-between;
+  border-color: var(--divider);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-strong);
 }
 
 .resultAlert,
@@ -266,6 +317,163 @@
   color: var(--text-dim);
   font-size: 11px;
   line-height: 1.35;
+}
+
+.calendarGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.calendarDay {
+  display: grid;
+  min-height: 132px;
+  align-content: start;
+  gap: 8px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.16);
+  padding: 9px;
+}
+
+.calendarDay[data-today="true"] {
+  border-color: color-mix(in srgb, var(--studio-accent), transparent 48%);
+  background: color-mix(in srgb, var(--studio-accent), transparent 88%);
+}
+
+.calendarDay > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.calendarDay b,
+.discordMessagePreview strong,
+.previewMeta dt {
+  color: var(--text-strong);
+  font-size: 12px;
+}
+
+.calendarDay small,
+.calendarEmpty,
+.previewChrome span,
+.previewMeta dd {
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.calendarDay ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendarDay li {
+  display: grid;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--studio-accent), transparent 76%);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--studio-accent), transparent 92%);
+  padding: 6px;
+}
+
+.calendarDay li[data-kind="event"] {
+  border-color: color-mix(in srgb, var(--cyan), transparent 74%);
+  background: color-mix(in srgb, var(--cyan), transparent 92%);
+}
+
+.calendarDay li span {
+  color: var(--studio-accent);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+  text-transform: uppercase;
+}
+
+.calendarDay li strong {
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composerGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  gap: 12px;
+}
+
+.discordLivePreview {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.18);
+  padding: 12px;
+}
+
+.previewChrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.discordMessagePreview {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--studio-accent), transparent 66%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-accent), transparent 90%);
+  padding: 11px;
+}
+
+.discordAvatar {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--studio-accent);
+  color: var(--background);
+  font-weight: var(--weight-bold);
+}
+
+.identityAvatar {
+  width: 38px;
+  height: 38px;
+}
+
+.discordMessagePreview p {
+  margin: 4px 0 0;
+  color: var(--text-body);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.previewMeta {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.previewMeta div {
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+}
+
+.previewMeta dd {
+  margin: 0;
 }
 
 .channelRow {
@@ -410,7 +618,17 @@
   .translationWorkbench,
   .translationPreviewPanel,
   .eventsWorkbench,
-  .eventsPreviewPanel {
+  .eventsPreviewPanel,
+  .postingWorkbench,
+  .postingPreviewPanel,
+  .onboardingWorkbench,
+  .onboardingPreviewPanel,
+  .commandsWorkbench,
+  .commandsPreviewPanel,
+  .rolesWorkbench,
+  .rolesPreviewPanel,
+  .ticketsWorkbench,
+  .ticketsPreviewPanel {
     grid-template-columns: 1fr;
   }
 
@@ -423,9 +641,12 @@
   .statGrid,
   .configGrid,
   .channelRow,
+  .meshChannelDraft,
   .formGrid,
   .proofGrid,
-  .weekStrip {
+  .weekStrip,
+  .calendarGrid,
+  .composerGrid {
     grid-template-columns: 1fr;
   }
 

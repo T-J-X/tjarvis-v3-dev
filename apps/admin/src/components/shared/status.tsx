@@ -8,7 +8,7 @@ import type { SignalState } from "@/lib/admin-types";
 export type ReadinessState =
   | "active"
   | "ready"
-  | "dry-run"
+  | "test-mode"
   | "watch"
   | "planning"
   | "needs-proof"
@@ -17,18 +17,28 @@ export type ReadinessState =
 export function StatusPill({
   state,
   children,
+  className,
+  ...props
 }: {
   state: ReadinessState;
   children: React.ReactNode;
-}) {
-  return <Badge variant="outline" className={cn("status-pill", statusClass(state))}>{children}</Badge>;
+} & React.ComponentPropsWithoutRef<"span">) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn("status-pill", statusClass(state), className)}
+      {...props}
+    >
+      {children}
+    </Badge>
+  );
 }
 
 export function StatusIcon({ state }: { state: ReadinessState }) {
   if (state === "blocked") {
     return <XCircleIcon className={cn("status-icon", statusClass(state))} />;
   }
-  if (state === "watch" || state === "needs-proof" || state === "dry-run") {
+  if (state === "watch" || state === "needs-proof" || state === "test-mode") {
     return <AlertTriangleIcon className={cn("status-icon", statusClass(state))} />;
   }
   return <CheckCircle2Icon className={cn("status-icon", statusClass(state))} />;
@@ -40,8 +50,8 @@ export function statusLabel(state: ReadinessState) {
       return "Active";
     case "ready":
       return "Ready";
-    case "dry-run":
-      return "Dry-run";
+    case "test-mode":
+      return "Test mode";
     case "watch":
       return "Watch";
     case "planning":
@@ -53,6 +63,24 @@ export function statusLabel(state: ReadinessState) {
   }
 }
 
+export function recordStatusLabel(status: string | null | undefined) {
+  if (!status) {
+    return "Recorded";
+  }
+  const normalized = status.toLowerCase().replaceAll("-", "_");
+  if (normalized === "dry_run") {
+    return "Test mode";
+  }
+  if (normalized === "dry_run_queued") {
+    return "Test queued";
+  }
+  return normalized
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export function statusClass(state: ReadinessState) {
   return `state-${state}`;
 }
@@ -61,7 +89,7 @@ export function statusScore(state: ReadinessState) {
   return {
     active: 100,
     ready: 100,
-    "dry-run": 72,
+    "test-mode": 72,
     watch: 62,
     planning: 25,
     "needs-proof": 48,

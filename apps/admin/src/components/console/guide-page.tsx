@@ -97,7 +97,7 @@ export function TranslationFeature() {
           <small>provider languages</small>
         </div>
         <div>
-          <strong>Dry-run</strong>
+          <strong>Test mode</strong>
           <small>current proof mode</small>
         </div>
       </div>
@@ -153,7 +153,7 @@ export function NeedsAttention({ overview }: { overview: AdminOverview }) {
         <AttentionItem moduleId="translation" />
         <AttentionItem moduleId="automod" />
       </div>
-      <p>{overview.writeMode === "live" ? "Live mode is armed. Keep proofs narrow." : "Dry-run is active, so this screen is safe to use while finishing the workflow."}</p>
+      <p>{overview.writeMode === "live" ? "Live Discord is armed. Keep proofs narrow." : "Test mode is active, so this screen is safe to use while finishing the workflow."}</p>
     </section>
   );
 }

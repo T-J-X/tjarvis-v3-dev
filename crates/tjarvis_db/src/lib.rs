@@ -286,6 +286,7 @@ pub struct WebhookRecord {
     pub guild_id: String,
     pub channel_id: String,
     pub name: String,
+    pub avatar_url: Option<String>,
     pub discord_webhook_id: Option<String>,
     pub status: String,
     pub last_checked_at: Option<DateTime<Utc>>,
@@ -298,6 +299,7 @@ pub struct WebhookPrivateRecord {
     pub guild_id: String,
     pub channel_id: String,
     pub name: String,
+    pub avatar_url: Option<String>,
     pub discord_webhook_id: Option<String>,
     pub token_ciphertext: Option<String>,
     pub owned_by_tjarvis: bool,
@@ -314,6 +316,7 @@ impl From<WebhookPrivateRecord> for WebhookRecord {
             guild_id: record.guild_id,
             channel_id: record.channel_id,
             name: record.name,
+            avatar_url: record.avatar_url,
             discord_webhook_id: record.discord_webhook_id,
             status: record.status,
             last_checked_at: record.last_checked_at,
@@ -326,6 +329,7 @@ pub struct NewWebhookRecord<'a> {
     pub guild_id: &'a str,
     pub channel_id: &'a str,
     pub name: &'a str,
+    pub avatar_url: Option<&'a str>,
     pub discord_webhook_id: Option<&'a str>,
     pub token_ciphertext: Option<&'a str>,
     pub status: &'a str,
@@ -3173,7 +3177,7 @@ pub async fn set_guild_setting(
 pub async fn list_webhooks(pool: &PgPool, guild_id: &str) -> Result<Vec<WebhookRecord>> {
     let webhooks = sqlx::query_as::<_, WebhookRecord>(
         r#"
-        select id, guild_id, channel_id, name, discord_webhook_id, status, last_checked_at, last_error
+        select id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
         from webhooks
         where guild_id = $1
         order by channel_id asc, name asc
@@ -3203,17 +3207,19 @@ pub async fn create_webhook(
             guild_id,
             channel_id,
             name,
+            avatar_url,
             discord_webhook_id,
             token_ciphertext,
             status
         )
-        values ($1, $2, $3, $4, $5, $6)
-        returning id, guild_id, channel_id, name, discord_webhook_id, status, last_checked_at, last_error
+        values ($1, $2, $3, $4, $5, $6, $7)
+        returning id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
         "#,
     )
     .bind(new_webhook.guild_id)
     .bind(new_webhook.channel_id)
     .bind(new_webhook.name)
+    .bind(new_webhook.avatar_url)
     .bind(new_webhook.discord_webhook_id)
     .bind(new_webhook.token_ciphertext)
     .bind(new_webhook.status)
@@ -3240,7 +3246,7 @@ pub async fn create_webhook(
 pub async fn get_webhook_private(pool: &PgPool, id: Uuid) -> Result<Option<WebhookPrivateRecord>> {
     let webhook = sqlx::query_as::<_, WebhookPrivateRecord>(
         r#"
-        select id, guild_id, channel_id, name, discord_webhook_id, token_ciphertext,
+        select id, guild_id, channel_id, name, avatar_url, discord_webhook_id, token_ciphertext,
                owned_by_tjarvis, recreate_allowed, status, last_checked_at, last_error
         from webhooks
         where id = $1
@@ -3261,7 +3267,7 @@ pub async fn get_active_webhook_for_channel(
 ) -> Result<Option<WebhookRecord>> {
     let webhook = sqlx::query_as::<_, WebhookRecord>(
         r#"
-        select id, guild_id, channel_id, name, discord_webhook_id, status, last_checked_at, last_error
+        select id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
         from webhooks
         where guild_id = $1
           and channel_id = $2
@@ -3286,7 +3292,7 @@ pub async fn get_latest_webhook_for_channel(
 ) -> Result<Option<WebhookRecord>> {
     let webhook = sqlx::query_as::<_, WebhookRecord>(
         r#"
-        select id, guild_id, channel_id, name, discord_webhook_id, status, last_checked_at, last_error
+        select id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
         from webhooks
         where guild_id = $1
           and channel_id = $2
@@ -3300,6 +3306,48 @@ pub async fn get_latest_webhook_for_channel(
     .await
     .context("failed to get latest webhook for channel")?;
 
+    Ok(webhook)
+}
+
+pub async fn update_webhook_identity(
+    pool: &PgPool,
+    id: Uuid,
+    name: &str,
+    avatar_url: Option<&str>,
+    status: &str,
+    actor_user_id: Option<&str>,
+) -> Result<Option<WebhookRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin webhook update transaction")?;
+    let webhook = sqlx::query_as::<_, WebhookRecord>(
+        r#"
+        update webhooks
+        set name = $2,
+            avatar_url = $3,
+            status = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
+        "#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(avatar_url)
+    .bind(status)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update webhook identity")?;
+
+    if let Some(webhook) = webhook.as_ref() {
+        audit_webhook(&mut tx, webhook, actor_user_id, "webhook.update").await?;
+        refresh_channel_webhook_summary_for_webhook_in_tx(&mut tx, webhook.id).await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit webhook update transaction")?;
     Ok(webhook)
 }
 
@@ -3992,6 +4040,95 @@ pub async fn create_translation_group(
     )
     .await?;
     refresh_channel_translation_summary_in_tx(&mut tx, guild_id).await?;
+
+    tx.commit()
+        .await
+        .context("failed to commit translation group transaction")?;
+    Ok(group)
+}
+
+pub async fn update_translation_group(
+    pool: &PgPool,
+    id: Uuid,
+    name: &str,
+    channels: &[NewTranslationGroupChannel],
+    actor_user_id: Option<&str>,
+) -> Result<Option<TranslationGroupRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin translation group transaction")?;
+    let existing_webhooks = sqlx::query_as::<_, (String, Option<Uuid>)>(
+        r#"
+        select channel_id, webhook_id
+        from translation_group_channels
+        where group_id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .context("failed to list existing translation group webhooks")?
+    .into_iter()
+    .collect::<std::collections::HashMap<_, _>>();
+
+    let group = sqlx::query_as::<_, TranslationGroupRecord>(
+        r#"
+        update translation_groups
+        set name = $2,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, name, enabled, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update translation group")?;
+
+    if let Some(group) = &group {
+        sqlx::query(
+            r#"
+            delete from translation_group_channels
+            where group_id = $1
+            "#,
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .context("failed to replace translation group channels")?;
+
+        for channel in channels {
+            let webhook_id = existing_webhooks
+                .get(&channel.channel_id)
+                .copied()
+                .flatten();
+            sqlx::query(
+                r#"
+                insert into translation_group_channels (group_id, channel_id, language, webhook_id)
+                values ($1, $2, $3, $4)
+                "#,
+            )
+            .bind(group.id)
+            .bind(&channel.channel_id)
+            .bind(&channel.language)
+            .bind(webhook_id)
+            .execute(&mut *tx)
+            .await
+            .context("failed to update translation group channel")?;
+        }
+
+        audit_translation_group(
+            &mut tx,
+            group,
+            actor_user_id,
+            "translation.group.update",
+            channels.len(),
+        )
+        .await?;
+        refresh_channel_translation_summary_in_tx(&mut tx, &group.guild_id).await?;
+    }
 
     tx.commit()
         .await
@@ -6434,6 +6571,59 @@ pub async fn set_welcome_rule_enabled(
     Ok(rule)
 }
 
+pub async fn update_welcome_rule(
+    pool: &PgPool,
+    id: Uuid,
+    channel_id: &str,
+    template: Value,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<WelcomeRuleRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin welcome rule update transaction")?;
+    let rule = sqlx::query_as::<_, WelcomeRuleRecord>(
+        r#"
+        update welcome_rules
+        set channel_id = $2,
+            template = $3,
+            enabled = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, channel_id, enabled, template, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(channel_id)
+    .bind(template)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update welcome rule")?;
+
+    if let Some(rule) = &rule {
+        audit_onboarding_rule(
+            &mut tx,
+            OnboardingRuleAudit {
+                guild_id: &rule.guild_id,
+                actor_user_id,
+                action: "onboarding.welcome.update",
+                target_type: "welcome_rule",
+                rule_id: rule.id,
+                channel_id: &rule.channel_id,
+                enabled: rule.enabled,
+            },
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit welcome rule update transaction")?;
+    Ok(rule)
+}
+
 pub async fn list_goodbye_rules(pool: &PgPool, guild_id: &str) -> Result<Vec<GoodbyeRuleRecord>> {
     let rules = sqlx::query_as::<_, GoodbyeRuleRecord>(
         r#"
@@ -6562,6 +6752,59 @@ pub async fn set_goodbye_rule_enabled(
     tx.commit()
         .await
         .context("failed to commit goodbye rule transaction")?;
+    Ok(rule)
+}
+
+pub async fn update_goodbye_rule(
+    pool: &PgPool,
+    id: Uuid,
+    channel_id: &str,
+    template: Value,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<GoodbyeRuleRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin goodbye rule update transaction")?;
+    let rule = sqlx::query_as::<_, GoodbyeRuleRecord>(
+        r#"
+        update goodbye_rules
+        set channel_id = $2,
+            template = $3,
+            enabled = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, channel_id, enabled, template, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(channel_id)
+    .bind(template)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update goodbye rule")?;
+
+    if let Some(rule) = &rule {
+        audit_onboarding_rule(
+            &mut tx,
+            OnboardingRuleAudit {
+                guild_id: &rule.guild_id,
+                actor_user_id,
+                action: "onboarding.goodbye.update",
+                target_type: "goodbye_rule",
+                rule_id: rule.id,
+                channel_id: &rule.channel_id,
+                enabled: rule.enabled,
+            },
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit goodbye rule update transaction")?;
     Ok(rule)
 }
 
@@ -6969,6 +7212,60 @@ pub async fn set_role_panel_enabled(
     tx.commit()
         .await
         .context("failed to commit role panel transaction")?;
+    Ok(panel)
+}
+
+pub async fn update_role_panel(
+    pool: &PgPool,
+    id: Uuid,
+    channel_id: Option<&str>,
+    title: &str,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<RolePanelRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin role panel update transaction")?;
+    let panel = sqlx::query_as::<_, RolePanelRecord>(
+        r#"
+        update role_panels
+        set channel_id = $2,
+            title = $3,
+            enabled = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, channel_id, message_id, title, enabled, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(channel_id)
+    .bind(title)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update role panel")?;
+
+    if let Some(panel) = &panel {
+        audit_roles_entity(
+            &mut tx,
+            &panel.guild_id,
+            actor_user_id,
+            "roles.panel.update",
+            "role_panel",
+            panel.id.to_string(),
+            json!({
+                "channel_id": panel.channel_id,
+                "title": panel.title,
+                "enabled": panel.enabled
+            }),
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit role panel update transaction")?;
     Ok(panel)
 }
 
@@ -7586,6 +7883,96 @@ pub async fn set_custom_command_enabled(
     Ok(command)
 }
 
+pub async fn update_custom_command(
+    pool: &PgPool,
+    id: Uuid,
+    name: &str,
+    config: Value,
+    template: Value,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<(CustomCommandRecord, CustomCommandVersionRecord)>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin custom command update transaction")?;
+    let Some(current) = sqlx::query_as::<_, CustomCommandRecord>(
+        r#"
+        select id, guild_id, name, enabled, current_version, config, created_at, updated_at
+        from custom_commands
+        where id = $1
+        for update
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to lock custom command")?
+    else {
+        tx.commit()
+            .await
+            .context("failed to commit custom command update transaction")?;
+        return Ok(None);
+    };
+
+    let next_version = current.current_version + 1;
+    let command = sqlx::query_as::<_, CustomCommandRecord>(
+        r#"
+        update custom_commands
+        set name = $2,
+            enabled = $3,
+            current_version = $4,
+            config = $5,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, name, enabled, current_version, config, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(enabled)
+    .bind(next_version)
+    .bind(config)
+    .fetch_one(&mut *tx)
+    .await
+    .context("failed to update custom command")?;
+
+    let version = sqlx::query_as::<_, CustomCommandVersionRecord>(
+        r#"
+        insert into custom_command_versions (custom_command_id, version, template)
+        values ($1, $2, $3)
+        returning id, custom_command_id, version, template, created_at, updated_at
+        "#,
+    )
+    .bind(command.id)
+    .bind(next_version)
+    .bind(template)
+    .fetch_one(&mut *tx)
+    .await
+    .context("failed to create custom command version")?;
+
+    audit_commands_entity(
+        &mut tx,
+        &command.guild_id,
+        actor_user_id,
+        "commands.custom.update",
+        "custom_command",
+        command.id.to_string(),
+        json!({
+            "name": command.name,
+            "enabled": command.enabled,
+            "version": version.version,
+            "previous_version": current.current_version
+        }),
+    )
+    .await?;
+
+    tx.commit()
+        .await
+        .context("failed to commit custom command update transaction")?;
+    Ok(Some((command, version)))
+}
+
 pub async fn record_custom_command_usage(
     pool: &PgPool,
     custom_command_id: Option<Uuid>,
@@ -7632,6 +8019,22 @@ pub async fn list_aliases(pool: &PgPool, guild_id: &str) -> Result<Vec<AliasReco
     Ok(aliases)
 }
 
+pub async fn get_alias(pool: &PgPool, id: Uuid) -> Result<Option<AliasRecord>> {
+    let alias = sqlx::query_as::<_, AliasRecord>(
+        r#"
+        select id, guild_id, alias, target, enabled, created_at, updated_at
+        from aliases
+        where id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .context("failed to get alias")?;
+
+    Ok(alias)
+}
+
 pub async fn create_alias(
     pool: &PgPool,
     guild_id: &str,
@@ -7673,6 +8076,60 @@ pub async fn create_alias(
     tx.commit()
         .await
         .context("failed to commit alias transaction")?;
+    Ok(alias)
+}
+
+pub async fn update_alias(
+    pool: &PgPool,
+    id: Uuid,
+    alias: &str,
+    target: &str,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<AliasRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin alias update transaction")?;
+    let alias = sqlx::query_as::<_, AliasRecord>(
+        r#"
+        update aliases
+        set alias = $2,
+            target = $3,
+            enabled = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, alias, target, enabled, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(alias)
+    .bind(target)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update alias")?;
+
+    if let Some(alias) = &alias {
+        audit_commands_entity(
+            &mut tx,
+            &alias.guild_id,
+            actor_user_id,
+            "commands.alias.update",
+            "alias",
+            alias.id.to_string(),
+            json!({
+                "alias": alias.alias,
+                "target": alias.target,
+                "enabled": alias.enabled
+            }),
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit alias update transaction")?;
     Ok(alias)
 }
 
@@ -7798,6 +8255,59 @@ pub async fn set_ticket_category_enabled(
     tx.commit()
         .await
         .context("failed to commit ticket category transaction")?;
+    Ok(category)
+}
+
+pub async fn update_ticket_category(
+    pool: &PgPool,
+    id: Uuid,
+    name: &str,
+    config: Value,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<TicketCategoryRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin ticket category update transaction")?;
+    let category = sqlx::query_as::<_, TicketCategoryRecord>(
+        r#"
+        update ticket_categories
+        set name = $2,
+            config = $3,
+            enabled = $4,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, name, config, enabled, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(config)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update ticket category")?;
+
+    if let Some(category) = &category {
+        audit_tickets_entity(
+            &mut tx,
+            &category.guild_id,
+            actor_user_id,
+            "tickets.category.update",
+            "ticket_category",
+            category.id.to_string(),
+            json!({
+                "name": category.name,
+                "enabled": category.enabled,
+            }),
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit ticket category update transaction")?;
     Ok(category)
 }
 
@@ -8017,6 +8527,56 @@ pub async fn set_form_enabled(
     tx.commit()
         .await
         .context("failed to commit form transaction")?;
+    Ok(form)
+}
+
+pub async fn update_form(
+    pool: &PgPool,
+    id: Uuid,
+    name: &str,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<FormRecord>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to begin form update transaction")?;
+    let form = sqlx::query_as::<_, FormRecord>(
+        r#"
+        update forms
+        set name = $2,
+            enabled = $3,
+            updated_at = now()
+        where id = $1
+        returning id, guild_id, name, enabled, created_at, updated_at
+        "#,
+    )
+    .bind(id)
+    .bind(name)
+    .bind(enabled)
+    .fetch_optional(&mut *tx)
+    .await
+    .context("failed to update form")?;
+
+    if let Some(form) = &form {
+        audit_tickets_entity(
+            &mut tx,
+            &form.guild_id,
+            actor_user_id,
+            "tickets.form.update",
+            "form",
+            form.id.to_string(),
+            json!({
+                "name": form.name,
+                "enabled": form.enabled,
+            }),
+        )
+        .await?;
+    }
+
+    tx.commit()
+        .await
+        .context("failed to commit form update transaction")?;
     Ok(form)
 }
 

@@ -22,17 +22,40 @@ export function normalizeRoute(route: string) {
   if (!clean || clean === "home") {
     return "overview";
   }
-  if (clean === "setup" || clean === "access") {
-    return "settings";
-  }
-  if (clean === "role-panels") {
-    return "roles";
-  }
-  return clean;
+  const parts = clean.split("/").filter(Boolean);
+  const normalized = parts.map((part, index) => {
+    if (index === 0 && (part === "setup" || part === "access")) {
+      return "settings";
+    }
+    if (index === 0 && part === "role-panels") {
+      return "roles";
+    }
+    return part;
+  });
+  return normalized.join("/");
+}
+
+export function baseRouteForStudio(routeKey: string) {
+  const clean = normalizeRoute(routeKey);
+  return clean.endsWith("/studio") ? clean.slice(0, -"/studio".length) : clean;
+}
+
+export function isStudioWorkspaceRoute(routeKey: string) {
+  return normalizeRoute(routeKey).endsWith("/studio");
+}
+
+export function studioWorkspaceHref(studio: { href: string }) {
+  const href = studio.href.replace(/\/+$/g, "");
+  return href.endsWith("/studio") ? href : `${href}/studio`;
+}
+
+function routeMatchesTask(routeKey: string, taskRoute: string) {
+  return routeKey === taskRoute || routeKey.startsWith(`${taskRoute}/`);
 }
 
 export function findModule(routeKey: string) {
-  return modules.find((item) => item.id === routeKey || normalizeRoute(item.href.replace(/^\/admin\/?/, "")) === routeKey);
+  const baseRoute = baseRouteForStudio(routeKey);
+  return modules.find((item) => item.id === baseRoute || normalizeRoute(item.href.replace(/^\/admin\/?/, "")) === baseRoute);
 }
 
 export function findStudioById(id: string) {
@@ -47,7 +70,7 @@ export function ownerTaskForStudio(id: string): OwnerTask | undefined {
   return {
     id: `studio-${studio.id}`,
     title: studio.title,
-    href: studio.href,
+    href: studioWorkspaceHref(studio),
     description: studio.primaryFact,
     status: studio.status,
     icon: studioIcons[studio.theme],
@@ -93,6 +116,9 @@ export function launchProgress() {
 
 export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
   const studio = findStudioForRoute(routeKey);
+  if (studio && isStudioWorkspaceRoute(routeKey)) {
+    return `${studio.title} Studio`;
+  }
   if (routeKey === "overview") {
     return "Server Console";
   }
@@ -113,6 +139,9 @@ export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
 
 export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) {
   const studio = findStudioForRoute(routeKey);
+  if (studio && isStudioWorkspaceRoute(routeKey)) {
+    return `Dedicated builder for ${studio.title}, with Rust-backed configurations and proof visible on one page.`;
+  }
   if (routeKey === "overview") {
     return "What needs attention, what is safe to preview, and where the next owner action lives.";
   }
@@ -132,16 +161,17 @@ export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) 
 }
 
 export function primaryActive(id: string, routeKey: string) {
+  const baseRoute = baseRouteForStudio(routeKey);
   if (id === "overview") {
-    return routeKey === "overview";
+    return baseRoute === "overview";
   }
-  if (routeKey === "modules") {
+  if (baseRoute === "modules") {
     return id === "member-setup";
   }
-  if (routeKey === "user-settings") {
+  if (baseRoute === "user-settings") {
     return id === "review-settings";
   }
-  const activeModule = findModule(routeKey);
+  const activeModule = findModule(baseRoute);
   if (activeModule?.status === "planning") {
     if (id === "member-setup" && activeModule.category === "Members") {
       return true;
@@ -154,19 +184,23 @@ export function primaryActive(id: string, routeKey: string) {
   if (!flow) {
     return false;
   }
-  return ownerTasksForFlow(flow).some((task) => normalizeRoute(task.href.replace(/^\/admin\/?/, "")) === routeKey);
+  return ownerTasksForFlow(flow).some((task) => {
+    const taskRoute = normalizeRoute(task.href.replace(/^\/admin\/?/, ""));
+    return routeMatchesTask(routeKey, taskRoute) || routeMatchesTask(baseRoute, taskRoute);
+  });
 }
 
 export function findStudioForRoute(routeKey: string) {
-  const exactStudio = missionStudios.find((studio) => studio.id === routeKey);
+  const baseRoute = baseRouteForStudio(routeKey);
+  const exactStudio = missionStudios.find((studio) => studio.id === baseRoute);
   if (exactStudio) {
     return exactStudio;
   }
 
-  const activeModule = findModule(routeKey);
+  const activeModule = findModule(baseRoute);
   if (activeModule?.status === "planning") {
     return undefined;
   }
 
-  return missionStudios.find((studio) => studio.moduleIds.includes(routeKey));
+  return missionStudios.find((studio) => studio.moduleIds.includes(baseRoute));
 }

@@ -1,8 +1,7 @@
+import type { SVGProps } from "react";
 import {
   ArrowRightIcon,
-  CheckCircle2Icon,
   LockKeyholeIcon,
-  ShieldCheckIcon,
 } from "lucide-react";
 
 import {
@@ -19,10 +18,11 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { LoginSessionToast } from "./login-session-toast";
 import styles from "./login-page.module.css";
 
 type AdminLoginPageProps = {
@@ -43,6 +43,7 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
 
   return (
     <main className={styles.page}>
+      <LoginSessionToast signedOut={signedOut} />
       <Card className={styles.panel} aria-labelledby="login-title">
         <CardHeader className={styles.header}>
           <div className={styles.brand}>
@@ -57,24 +58,21 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
             <p className="context-label">Owner session</p>
             <CardTitle className={styles.titleFrame}>
               <h1 id="login-title" className={styles.title}>
-                Sign in to the admin console.
+                The last Discord bot you will ever need.
               </h1>
             </CardTitle>
             <CardDescription className={styles.description}>
-              Use Discord to prove owner or admin-role access before opening protected controls, Rust-backed receipts,
-              and live-proof surfaces.
+              Custom Discord AIO — designed and built by{" "}
+              <span className={styles.glitchName} aria-label="TJX">
+                TJX
+              </span>
             </CardDescription>
           </div>
         </CardHeader>
 
-        <CardContent className={styles.content}>
-          {signedOut ? (
-            <Alert className={cn(styles.notice, styles.noticeSuccess)} role="status">
-              <CheckCircle2Icon />
-              <AlertDescription>Signed out. The admin session was cleared on this device.</AlertDescription>
-            </Alert>
-          ) : null}
+        <Separator className={styles.frostStrip} decorative />
 
+        <CardContent className={styles.content}>
           {denied ? (
             <Alert className={cn(styles.notice, styles.noticeWarning)}>
               <LockKeyholeIcon />
@@ -82,43 +80,42 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
             </Alert>
           ) : null}
 
+          <CardDescription className={styles.accessDescription}>
+            Authenticate with Discord to unlock protected controls. First use grants owner access; role rules can be
+            adjusted later in the admin panel.
+          </CardDescription>
+
           <div className={styles.actions}>
-            <Button asChild size="lg">
+            <Button asChild size="lg" radiant="discord">
               <a
                 href={loginHref}
-                aria-label="Continue with Discord admin login"
+                aria-label="Verify with Discord admin login"
                 data-testid="discord-login-start"
               >
-                <ShieldCheckIcon data-icon="inline-start" />
-                Continue with Discord
+                <DiscordLogoIcon data-icon="inline-start" data-discord-logo />
+                Verify with Discord
                 <ArrowRightIcon data-icon="inline-end" />
               </a>
             </Button>
-            <Button asChild variant="outline" size="lg">
+            <Button asChild variant="outline" size="lg" radiant="primary">
               <a href={returnTo} data-testid="discord-login-back">
-                Back to console
+                Return to console
               </a>
             </Button>
           </div>
         </CardContent>
-
-        <CardFooter className={styles.footer}>
-          <dl className={styles.proofList}>
-            <div>
-              <dt>Session</dt>
-              <dd>HttpOnly Rust session cookie</dd>
-            </div>
-            <div>
-              <dt>Guild</dt>
-              <dd>{guildId}</dd>
-            </div>
-            <div>
-              <dt>Return</dt>
-              <dd>{returnTo}</dd>
-            </div>
-          </dl>
-        </CardFooter>
       </Card>
     </main>
+  );
+}
+
+function DiscordLogoIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 127.14 96.36" aria-hidden="true" focusable="false" {...props}>
+      <path
+        fill="currentColor"
+        d="M107.7 8.07A105.2 105.2 0 0 0 81.47 0a72.1 72.1 0 0 0-3.36 6.83 97.7 97.7 0 0 0-29.11 0A72.4 72.4 0 0 0 45.64 0 105.9 105.9 0 0 0 19.39 8.09C2.79 32.65-1.71 56.6.54 80.21a105.7 105.7 0 0 0 32.17 16.15 77.7 77.7 0 0 0 6.88-11.11 68.7 68.7 0 0 1-10.85-5.18c.91-.66 1.8-1.34 2.66-2.03a75.2 75.2 0 0 0 64.32 0c.87.71 1.76 1.39 2.66 2.03a68.5 68.5 0 0 1-10.87 5.19 77 77 0 0 0 6.88 11.1 105.2 105.2 0 0 0 32.2-16.14c2.64-27.36-4.51-51.09-18.89-72.15ZM42.45 65.69c-6.27 0-11.45-5.74-11.45-12.8s5.07-12.81 11.45-12.81c6.43 0 11.56 5.8 11.45 12.81 0 7.06-5.07 12.8-11.45 12.8Zm42.24 0c-6.27 0-11.45-5.74-11.45-12.8s5.07-12.81 11.45-12.81c6.43 0 11.56 5.8 11.45 12.81 0 7.06-5.02 12.8-11.45 12.8Z"
+      />
+    </svg>
   );
 }

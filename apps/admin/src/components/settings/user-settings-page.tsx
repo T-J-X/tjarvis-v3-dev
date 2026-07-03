@@ -34,8 +34,8 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             <strong>TJX</strong>
             <small>{overview.guildName}</small>
           </span>
-          <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
-            {overview.writeMode === "live" ? "Live armed" : "Dry-run"}
+          <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
+            {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
           </StatusPill>
         </div>
       </section>
@@ -120,7 +120,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             </span>
             <span className={styles.summaryCell}>
               <b>Mode</b>
-              <small>{overview.writeMode === "live" ? "Live gated" : "Dry-run protected"}</small>
+              <small>{overview.writeMode === "live" ? "Live Discord" : "Test mode protected"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Data</b>

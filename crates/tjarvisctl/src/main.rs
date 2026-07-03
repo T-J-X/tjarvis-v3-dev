@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
 };
+use tjarvis_core::WriteMode;
 
 const RUNTIME_WRITE_MODE_SETTING: &str = "runtime.write_mode";
 
@@ -431,7 +432,7 @@ fn print_live_smoke_checklist(config: &tjarvis_config::AppConfig) {
         "8. Review channels: cargo run -p tjarvisctl -- discord channels doctor --guild {guild}"
     );
     println!(
-        "9. Create/check target-channel webhooks with `cargo run -p tjarvisctl -- webhooks ...` while still dry-run."
+        "9. Create/check target-channel webhooks with `cargo run -p tjarvisctl -- webhooks ...` while still test mode."
     );
     println!(
         "10. Create/test a minimal two-channel Translation Mesh group with `cargo run -p tjarvisctl -- translation groups ...`."
@@ -1087,7 +1088,7 @@ async fn translation(
             } else {
                 for delivery in deliveries {
                     println!(
-                        "{} guild={} source={}/{} target={}/{} route={} group={} status={} dry_run={} translated_message={} error={}",
+                        "{} guild={} source={}/{} target={}/{} route={} group={} status={} test_mode={} translated_message={} error={}",
                         delivery.id,
                         delivery.guild_id.as_deref().unwrap_or("none"),
                         delivery.source_channel_id,
@@ -1115,7 +1116,7 @@ async fn translation(
             .await?
             {
                 Some(result) => println!(
-                    "translation delivery queued: delivery={} status={} dry_run={} webhook_delivery={} job={} kind={}",
+                    "translation delivery queued: delivery={} status={} test_mode={} webhook_delivery={} job={} kind={}",
                     result.translation_delivery.id,
                     result.translation_delivery.status,
                     result.translation_delivery.dry_run,
@@ -1167,7 +1168,7 @@ async fn translation(
             } else {
                 for mirror in mirrors {
                     println!(
-                        "{} guild={} action={} emoji={} source={}/{} target={}/{} status={} dry_run={} job={} error={}",
+                        "{} guild={} action={} emoji={} source={}/{} target={}/{} status={} test_mode={} job={} error={}",
                         mirror.id,
                         mirror.guild_id.as_deref().unwrap_or("none"),
                         mirror.action,
@@ -1281,7 +1282,7 @@ async fn translation_live_smoke_observe(
     );
     for delivery in matching_translations.iter().take(5) {
         println!(
-            "translation_delivery: id={} status={} dry_run={} source_message={} translated_message={} target_language={} error={}",
+            "translation_delivery: id={} status={} test_mode={} source_message={} translated_message={} target_language={} error={}",
             delivery.id,
             delivery.status,
             delivery.dry_run,
@@ -1299,7 +1300,7 @@ async fn translation_live_smoke_observe(
     );
     for delivery in matching_webhooks.iter().take(5) {
         println!(
-            "webhook_delivery: id={} module={} status={} dry_run={} webhook={} discord_message={} error={}",
+            "webhook_delivery: id={} module={} status={} test_mode={} webhook={} discord_message={} error={}",
             delivery.id,
             delivery.module_key,
             delivery.status,
@@ -1329,7 +1330,7 @@ async fn translation_live_smoke_observe(
     );
     for mirror in matching_mirrors.iter().take(5) {
         println!(
-            "reaction_mirror: id={} action={} emoji={} status={} dry_run={} source_message={} target_message={} error={}",
+            "reaction_mirror: id={} action={} emoji={} status={} test_mode={} source_message={} target_message={} error={}",
             mirror.id,
             mirror.action,
             mirror.emoji,
@@ -1526,7 +1527,11 @@ async fn translation_live_smoke_readiness(
         .and_then(|record| record.value.get("write_mode"))
         .and_then(|value| value.as_str())
         .unwrap_or("dry_run");
-    println!("guild_requested_write_mode: {requested_write_mode}");
+    let requested_write_mode_label = requested_write_mode
+        .parse::<WriteMode>()
+        .map(|mode| mode.to_string())
+        .unwrap_or_else(|_| requested_write_mode.to_owned());
+    println!("guild_requested_write_mode: {requested_write_mode_label}");
     if !config.write_mode.allows_live_writes() {
         blockers.push("set TJARVIS_WRITE_MODE=live and restart tjarvisd".to_owned());
     }
@@ -1826,7 +1831,7 @@ async fn translation_groups(
                     tjarvis_db::record_translation_group_test_delivery(&pool, &group, &draft)
                         .await?;
                 println!(
-                    "translation group dry-run delivery: id={} group={} source={}/{} target={}/{}",
+                    "translation group test mode delivery: id={} group={} source={}/{} target={}/{}",
                     delivery_id,
                     group.id,
                     plan.source_channel_id,
@@ -2067,7 +2072,7 @@ async fn post_admin_json(
 fn print_webhook_api_response(label: &str, response: &serde_json::Value) {
     if let Some(webhook) = response.get("webhook") {
         println!(
-            "{label}: id={} guild={} channel={} name={} status={} dry_run={} blockers={}",
+            "{label}: id={} guild={} channel={} name={} status={} test_mode={} blockers={}",
             json_str(webhook, "id"),
             json_str(webhook, "guild_id"),
             json_str(webhook, "channel_id"),
@@ -2139,7 +2144,7 @@ async fn jobs(command: JobsCommand, config: &tjarvis_config::AppConfig) -> Resul
             } else {
                 for delivery in deliveries {
                     println!(
-                        "{} guild={} module={} channel={} webhook={} status={} dry_run={} message={} error={}",
+                        "{} guild={} module={} channel={} webhook={} status={} test_mode={} message={} error={}",
                         delivery.id,
                         delivery.guild_id.as_deref().unwrap_or("none"),
                         delivery.module_key,

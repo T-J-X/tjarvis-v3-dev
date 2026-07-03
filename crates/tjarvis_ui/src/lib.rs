@@ -292,6 +292,7 @@ pub struct AdminWebhook {
     pub guild_id: String,
     pub channel_id: String,
     pub name: String,
+    pub avatar_url: Option<String>,
     pub discord_webhook_id: Option<String>,
     pub status: String,
     pub last_checked_at: Option<DateTime<Utc>>,
@@ -879,7 +880,7 @@ fn page_description(page: AdminPage) -> &'static str {
         AdminPage::Setup => {
             "Discord login, trusted roles, owner bypass, and write access controls."
         }
-        AdminPage::Guide => "A practical launch path for taking TJARVIS from dry-run to live.",
+        AdminPage::Guide => "A practical launch path for taking TJARVIS from test mode to live.",
         AdminPage::Guilds => "Cached Discord server context and active server selection.",
         AdminPage::Channels => "Channel sync, webhook posture, and permission readiness.",
         AdminPage::Modules => {
@@ -889,7 +890,7 @@ fn page_description(page: AdminPage) -> &'static str {
             "Translation Mesh routes, groups, provider checks, and delivery health."
         }
         AdminPage::Events => "Calendar workflows, recurring posts, previews, and reminders.",
-        AdminPage::Automod => "Rule evaluation, dry-run safety, and escalation planning.",
+        AdminPage::Automod => "Rule evaluation, test mode safety, and escalation planning.",
         AdminPage::Moderation => "Cases, actions, and audit-first moderation workflows.",
         AdminPage::Onboarding => {
             "Arrival, departure, and autorole workflows with Discord previews."
@@ -904,7 +905,7 @@ fn page_description(page: AdminPage) -> &'static str {
         AdminPage::Levels => "XP settings, rewards, leaderboards, and level role controls.",
         AdminPage::Birthdays => "Birthday profiles, privacy, previews, and announcement controls.",
         AdminPage::Reputation => "Reputation and economy records for community operations.",
-        AdminPage::Webhooks => "Webhook registry, checks, dry-run tests, and delivery logs.",
+        AdminPage::Webhooks => "Webhook registry, checks, test mode tests, and delivery logs.",
         AdminPage::Logs => "Audit timeline for admin and worker actions.",
         AdminPage::Doctor => "Permission and readiness checks before live Discord writes.",
         AdminPage::Backups => "Backup files, verification state, and restore posture.",
@@ -1519,7 +1520,7 @@ fn render_overview(model: &AdminUiModel) -> String {
               <div class="command-centre__copy">
                 <p class="micro">Owner Console</p>
                 <h3>Today's server work, without the maze.</h3>
-                <p>Start with the safe action, then jump to the exact module that needs attention. TJARVIS keeps dry-run, Doctor, webhooks, translation, events, roles, tickets, and community workflows visible from one surface.</p>
+                <p>Start with the safe action, then jump to the exact module that needs attention. TJARVIS keeps test mode, Doctor, webhooks, translation, events, roles, tickets, and community workflows visible from one surface.</p>
               </div>
               {next_action}
             </div>
@@ -2095,7 +2096,7 @@ fn render_guide(model: &AdminUiModel) -> String {
             &[
                 "Choose arrivals and departures channels from synced Discord channels.",
                 "Set an alias per rule when welcomes or goodbyes should look like a server-specific identity.",
-                "Dry-run welcome, goodbye, and autorole rules before relying on live member events.",
+                "Test mode welcome, goodbye, and autorole rules before relying on live member events.",
             ],
         ),
         guide_module(
@@ -2144,7 +2145,7 @@ fn render_guide(model: &AdminUiModel) -> String {
             "support",
             &[
                 "Create ticket categories for support lanes.",
-                "Open a dry-run ticket preview to confirm channel and message formatting.",
+                "Open a test mode ticket preview to confirm channel and message formatting.",
                 "Create forms and add fields for intake before asking members to submit details.",
             ],
         ),
@@ -2304,7 +2305,7 @@ fn render_guide(model: &AdminUiModel) -> String {
         guide_step(
             5,
             "Preview output",
-            "Dry-runs and Discord previews exist before live publishing.",
+            "Test modes and Discord previews exist before live publishing.",
             preview_ready,
             "translation",
             &model.guild_id,
@@ -2810,7 +2811,7 @@ fn module_control_copy(module_key: &str) -> &'static str {
         "events" => "Recurring calendars, one-shot announcements, reminders, and previews.",
         "automod" => "Safety rules, shadow testing, and moderation workflow foundations.",
         "moderation" => "Case records, action history, and audit-friendly staff workflows.",
-        "onboarding" => "Arrivals, departures, aliases, autoroles, and dry-run member tests.",
+        "onboarding" => "Arrivals, departures, aliases, autoroles, and test mode member tests.",
         "roles" => "Self-serve role panels and reaction roles backed by synced Discord roles.",
         "commands" => "Custom command responses, aliases, placeholders, and preview tests.",
         "tickets" => "Support categories, ticket previews, forms, and intake fields.",
@@ -2867,7 +2868,7 @@ fn render_webhooks(model: &AdminUiModel) -> String {
                 <div><strong>Sync</strong><p>Refresh channels first so Manage Webhooks readiness is current.</p></div>
                 <div><strong>Create</strong><p>Choose a channel and create a TJARVIS-owned webhook identity.</p></div>
                 <div><strong>Check</strong><p>Run health checks before relying on live event or translation delivery.</p></div>
-                <div><strong>Send</strong><p>Use dry-run/live gated sends for final Discord formatting checks.</p></div>
+                <div><strong>Send</strong><p>Use test mode/live gated sends for final Discord formatting checks.</p></div>
               </div>
             </article>
           </div>
@@ -2877,7 +2878,7 @@ fn render_webhooks(model: &AdminUiModel) -> String {
               {create_form}
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Dry-run Message Test</h2><span>no Discord post</span></div>
+              <div class="panel-head"><h2>Test mode Message Test</h2><span>no Discord post</span></div>
               {test_form}
             </article>
           </div>
@@ -2942,8 +2943,8 @@ fn render_webhook_test_form(model: &AdminUiModel) -> String {
         r#"
         <form class="stack" data-tj-action="test-webhook" data-guild-id="{guild_id}">
           <label><span>Channel</span><select name="channel_id">{channels}</select></label>
-          <label><span>Message</span><textarea name="content" rows="5" required>TJARVIS webhook dry-run is ready.</textarea></label>
-          <button class="table-action" type="submit">Dry-run test</button>
+          <label><span>Message</span><textarea name="content" rows="5" required>TJARVIS webhook test mode is ready.</textarea></label>
+          <button class="table-action" type="submit">Test mode test</button>
         </form>
         "#,
         guild_id = escape_html(&model.guild_id),
@@ -2988,12 +2989,12 @@ fn render_webhook_table(model: &AdminUiModel) -> String {
                 id = escape_html(&webhook.id),
                 channel = channel_label(model, &webhook.channel_id),
                 status_class = webhook_status_class(&webhook.status),
-                status = escape_html(&webhook.status),
+                status = escape_html(&record_status_label(&webhook.status)),
                 discord_id = webhook
                     .discord_webhook_id
                     .as_deref()
                     .map(escape_html)
-                    .unwrap_or_else(|| "dry-run".to_owned()),
+                    .unwrap_or_else(|| "test mode".to_owned()),
                 last_checked = fmt_time(webhook.last_checked_at),
                 last_error = escape_html(webhook.last_error.as_deref().unwrap_or("none")),
             )
@@ -4127,7 +4128,7 @@ fn render_event_series_form(model: &AdminUiModel) -> String {
           <div class="form-grid three">
             <label><span>Series name</span><input name="name" required maxlength="100" value="Week Ahead"/></label>
             <label><span>Channel</span><select name="channel_id">{channels}</select></label>
-            <label><span>Cadence</span><select name="cadence"><option value="weekly">Weekly</option><option value="biweekly">Biweekly</option><option value="triweekly">Triweekly</option></select></label>
+            <label><span>Cadence</span><select name="cadence"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="biweekly">Biweekly</option><option value="triweekly">Triweekly</option></select></label>
             <label><span>Timezone</span><input name="timezone" value="UTC" placeholder="Europe/London"/></label>
             <label><span>Send day</span><select name="send_weekday">{weekdays}</select></label>
             <label><span>Send time</span><input name="send_time" type="time" value="00:00"/></label>
@@ -4361,12 +4362,22 @@ fn render_event_series_table(model: &AdminUiModel) -> String {
             };
             let next_enabled = (!series.enabled).to_string();
             let toggle = if series.enabled { "Disable" } else { "Enable" };
+            let cadence_detail = if series.cadence == "daily" {
+                format!("Every day at {} {}", series.send_time, series.timezone)
+            } else {
+                format!(
+                    "{} at {} {}",
+                    weekday_label(series.send_weekday),
+                    series.send_time,
+                    series.timezone
+                )
+            };
             format!(
                 r#"
                 <tr>
                   <td><strong>{name}</strong><small>{id}</small></td>
                   <td>{channel}</td>
-                  <td>{cadence}<small>{weekday} at {send_time} {timezone}</small></td>
+                  <td>{cadence}<small>{cadence_detail}</small></td>
                   <td>{reminders}</td>
                   <td>{materialized}</td>
                   <td>{state}</td>
@@ -4379,9 +4390,7 @@ fn render_event_series_table(model: &AdminUiModel) -> String {
                 name = escape_html(&series.name),
                 channel = channel_label(model, &series.channel_id),
                 cadence = escape_html(&series.cadence),
-                weekday = weekday_label(series.send_weekday),
-                send_time = escape_html(&series.send_time),
-                timezone = escape_html(&series.timezone),
+                cadence_detail = escape_html(&cadence_detail),
                 reminders = escape_html(&reminders),
                 materialized = fmt_time(series.materialized_until),
                 state = if series.enabled { "enabled" } else { "disabled" },
@@ -4858,9 +4867,9 @@ fn render_autorole_assignment_table(model: &AdminUiModel) -> String {
                     .unwrap_or_else(|| "none".to_owned()),
                 user = escape_html(&assignment.user_id),
                 role = role_label(model, &assignment.role_id),
-                status = escape_html(&assignment.status),
+                status = escape_html(&record_status_label(&assignment.status)),
                 mode = if assignment.dry_run {
-                    "dry-run"
+                    "test mode"
                 } else {
                     "live"
                 },
@@ -5477,7 +5486,7 @@ fn render_automod(model: &AdminUiModel) -> String {
               </form>
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Test Message</h2><span>dry-run</span></div>
+              <div class="panel-head"><h2>Test Message</h2><span>test mode</span></div>
               <form class="stack" data-tj-action="test-automod" data-guild-id="{guild_id}">
                 <label><span>Channel</span><select name="channel_id">{channel_options}</select></label>
                 <div class="form-grid two">
@@ -5891,9 +5900,9 @@ fn render_reaction_role_assignment_table(model: &AdminUiModel) -> String {
                 role = role_label(model, &assignment.role_id),
                 channel = channel_label(model, &assignment.channel_id),
                 message = escape_html(&assignment.message_id),
-                status = escape_html(&assignment.status),
+                status = escape_html(&record_status_label(&assignment.status)),
                 mode = if assignment.dry_run {
-                    "dry-run"
+                    "test mode"
                 } else {
                     "live"
                 },
@@ -5945,7 +5954,7 @@ fn render_tickets(model: &AdminUiModel) -> String {
               </form>
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Open Ticket</h2><span>dry-run preview</span></div>
+              <div class="panel-head"><h2>Open Ticket</h2><span>test mode preview</span></div>
               <form class="stack" data-tj-action="open-ticket-category">
                 <label><span>Category id</span><input name="category_id" required placeholder="paste category uuid"/></label>
                 <label><span>Channel</span><select name="channel_id">{channel_options}</select></label>
@@ -6060,7 +6069,7 @@ fn render_polls(model: &AdminUiModel) -> String {
           </div>
           <article class="panel lifecycle-panel">
             <div class="panel-head"><h2>Lifecycle Operations</h2><span>scheduled + audited</span></div>
-            <p class="empty">Polls can auto-close at their end time, and giveaways can auto-close/draw through durable jobs. Manual close, draw, reroll, and disqualify actions update TJARVIS state and audit logs; Discord delivery is queued live when webhook readiness passes, otherwise it remains audited dry-run.</p>
+            <p class="empty">Polls can auto-close at their end time, and giveaways can auto-close/draw through durable jobs. Manual close, draw, reroll, and disqualify actions update TJARVIS state and audit logs; Discord delivery is queued live when webhook readiness passes, otherwise it remains audited test mode.</p>
             <div class="lifecycle-grid">
               <form class="stack" data-tj-action="poll-results">
                 <label><span>Poll id</span><input name="poll_id" placeholder="Poll UUID" required/></label>
@@ -7304,6 +7313,25 @@ fn escape_html(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn record_status_label(status: &str) -> String {
+    match status {
+        "dry_run" => "Test mode".to_owned(),
+        "dry_run_queued" => "Test queued".to_owned(),
+        value => value
+            .split('_')
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
 const ADMIN_JS: &str = r#"
 document.addEventListener("DOMContentLoaded", () => {
   const result = document.getElementById("tj-api-result");
@@ -7316,6 +7344,43 @@ document.addEventListener("DOMContentLoaded", () => {
     if (message && message !== "Ready.") {
       toast(message, variant);
     }
+  }
+
+  function recordStatusLabel(status) {
+    if (!status) {
+      return "Recorded";
+    }
+    const normalized = String(status).toLowerCase().replaceAll("-", "_");
+    if (normalized === "dry_run") {
+      return "Test mode";
+    }
+    if (normalized === "dry_run_queued") {
+      return "Test queued";
+    }
+    return normalized
+      .split("_")
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  }
+
+  function displayPayload(value) {
+    if (Array.isArray(value)) {
+      return value.map(displayPayload);
+    }
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+        const displayKey = key === "dry_run" ? "test_mode" : key;
+        return [displayKey, displayPayload(entry)];
+      }));
+    }
+    if (typeof value === "string") {
+      const normalized = value.toLowerCase().replaceAll("-", "_");
+      if (normalized === "dry_run" || normalized === "dry_run_queued") {
+        return recordStatusLabel(value);
+      }
+    }
+    return value;
   }
 
   function toast(message, variant = "info") {
@@ -7794,7 +7859,7 @@ document.addEventListener("DOMContentLoaded", () => {
         card.appendChild(empty);
       } else {
         const pre = document.createElement("pre");
-        pre.textContent = JSON.stringify(payload, null, 2);
+        pre.textContent = JSON.stringify(displayPayload(payload), null, 2);
         card.appendChild(pre);
       }
     }
@@ -7815,7 +7880,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const meta = document.createElement("small");
     if (payload.delivery_id) {
-      const mode = payload.dry_run ? "Dry-run Discord" : "Discord";
+      const mode = payload.dry_run ? "Test mode Discord" : "Discord";
       const operation = payload.delivery_operation === "edit" ? "update" : "publish";
       const job = payload.delivery_job_id ? ` · worker job ${payload.delivery_job_id}` : "";
       meta.textContent = `${mode} ${operation} delivery ${payload.delivery_id}${job}`;
@@ -8490,7 +8555,7 @@ document.addEventListener("DOMContentLoaded", () => {
             name: requiredValue(form, "name", "Webhook name")
           }
         });
-        setResult(`Webhook ${payload.status}: ${payload.webhook.name}.`, payload.dry_run ? "warning" : "success");
+        setResult(`Webhook ${recordStatusLabel(payload.status)}: ${payload.webhook.name}.`, payload.dry_run ? "warning" : "success");
         window.setTimeout(() => window.location.reload(), 450);
         return;
       }
@@ -8503,7 +8568,7 @@ document.addEventListener("DOMContentLoaded", () => {
             content: requiredValue(form, "content", "Message")
           }
         });
-        setResult(`Webhook dry-run recorded: ${payload.delivery_id}.`, payload.broad_ping_detected ? "warning" : "success");
+        setResult(`Webhook test mode recorded: ${payload.delivery_id}.`, payload.broad_ping_detected ? "warning" : "success");
         return;
       }
       if (action === "create-group") {
@@ -9243,7 +9308,7 @@ document.addEventListener("DOMContentLoaded", () => {
           body: {}
         });
         const latency = payload.latency_ms === null || payload.latency_ms === undefined ? "" : ` in ${payload.latency_ms}ms`;
-        setResult(`Webhook check ${payload.status}${latency}.`, payload.dry_run ? "warning" : "success");
+        setResult(`Webhook check ${recordStatusLabel(payload.status)}${latency}.`, payload.dry_run ? "warning" : "success");
         window.setTimeout(() => window.location.reload(), 600);
         return;
       }
@@ -9257,7 +9322,7 @@ document.addEventListener("DOMContentLoaded", () => {
           method: "POST",
           body: { content }
         });
-        setResult(`Webhook send ${payload.status}: ${payload.delivery_id}.`, payload.dry_run || payload.broad_ping_detected ? "warning" : "success");
+        setResult(`Webhook send ${recordStatusLabel(payload.status)}: ${payload.delivery_id}.`, payload.dry_run || payload.broad_ping_detected ? "warning" : "success");
         return;
       }
       if (action === "patch-group") {
@@ -9276,7 +9341,7 @@ document.addEventListener("DOMContentLoaded", () => {
           method: "POST",
           body: {}
         });
-        setResult(`Dry-run group test: ${payload.delivery_ids.length} delivery receipts.`);
+        setResult(`Test mode group test: ${payload.delivery_ids.length} delivery receipts.`);
       }
       if (action === "patch-route") {
         await api(`/api/translation/routes/${button.dataset.id}`, {
@@ -9293,7 +9358,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const payload = await api(`/api/translation/routes/${button.dataset.id}/test`, {
           method: "POST"
         });
-        setResult(`Dry-run route test: ${payload.delivery_id}.`);
+        setResult(`Test mode route test: ${payload.delivery_id}.`);
       }
       if (action === "patch-event-source") {
         await api(`/api/events/sources/${button.dataset.id}`, {
@@ -9374,14 +9439,14 @@ document.addEventListener("DOMContentLoaded", () => {
           method: "POST",
           body: onboardingTestBody()
         });
-        setResult(`Dry-run welcome preview: ${payload.delivery_id}.`);
+        setResult(`Test mode welcome preview: ${payload.delivery_id}.`);
       }
       if (action === "test-goodbye-rule") {
         const payload = await api(`/api/onboarding/goodbye-rules/${button.dataset.id}/test`, {
           method: "POST",
           body: onboardingTestBody()
         });
-        setResult(`Dry-run departure preview: ${payload.delivery_id}.`);
+        setResult(`Test mode departure preview: ${payload.delivery_id}.`);
       }
       if (action === "patch-autorole-rule") {
         await api(`/api/onboarding/autorole-rules/${button.dataset.id}`, {
@@ -9420,7 +9485,7 @@ document.addEventListener("DOMContentLoaded", () => {
           method: "POST",
           body: onboardingTestBody()
         });
-        setResult(`Dry-run auto role assignment: ${payload.assignment.id}.`);
+        setResult(`Test mode auto role assignment: ${payload.assignment.id}.`);
       }
     } catch (error) {
       setResult(error.message, "error");

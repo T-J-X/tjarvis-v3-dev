@@ -24,8 +24,8 @@ export function MissionStudiosPage({ overview }: { overview: AdminOverview }) {
             <CardTitle>{overview.guildName}</CardTitle>
             <CardDescription>Current operating mode</CardDescription>
             <CardAction>
-              <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
-                {overview.writeMode === "live" ? "Live armed" : "Dry-run"}
+              <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
+                {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
               </StatusPill>
             </CardAction>
           </CardHeader>

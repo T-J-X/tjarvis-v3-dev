@@ -22,6 +22,14 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -42,6 +50,16 @@ type EventSourceRecord = Record<string, unknown>;
 type EventSeriesRecord = Record<string, unknown>;
 type EventReminderRecord = Record<string, unknown>;
 
+type DiscordChannelRecord = {
+  channel_id: string;
+  name: string | null;
+  kind: string;
+  bot_can_view: boolean;
+  bot_can_send_messages: boolean;
+  bot_can_manage_webhooks: boolean;
+  last_error: string | null;
+};
+
 type EventsPayload = {
   events?: EventRecord[];
 };
@@ -56,6 +74,10 @@ type EventSeriesPayload = {
 
 type EventRemindersPayload = {
   reminders?: EventReminderRecord[];
+};
+
+type DiscordChannelsPayload = {
+  channels?: DiscordChannelRecord[];
 };
 
 type EventFeedPreviewPayload = {
@@ -76,13 +98,50 @@ type EventAnnouncePayload = {
   preview?: { content?: string };
 };
 
+type EventSeriesCreatePayload = {
+  series?: EventSeriesRecord;
+  job?: { id?: string };
+};
+
+type EventSeriesPatchPayload = {
+  series?: EventSeriesRecord;
+  job?: { id?: string };
+};
+
 type ActionNotice = {
   state: ReadinessState;
   title: string;
   detail: string;
 };
 
-const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const weekdays = [
+  { value: "1", short: "Mon", label: "Monday" },
+  { value: "2", short: "Tue", label: "Tuesday" },
+  { value: "3", short: "Wed", label: "Wednesday" },
+  { value: "4", short: "Thu", label: "Thursday" },
+  { value: "5", short: "Fri", label: "Friday" },
+  { value: "6", short: "Sat", label: "Saturday" },
+  { value: "7", short: "Sun", label: "Sunday" },
+] as const;
+
+const cadenceOptions = [
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "biweekly", label: "Biweekly" },
+  { value: "triweekly", label: "Triweekly" },
+] as const;
+
+const aliasPresets = [
+  { value: "events", label: "Events", username: "TJARVIS Events", avatarUrl: "" },
+  { value: "announcements", label: "Announcements", username: "TJARVIS Announcements", avatarUrl: "" },
+  { value: "custom", label: "Custom", username: "", avatarUrl: "" },
+] as const;
+
+const reminderPolicies = [
+  { value: "daily-00", label: "Daily 00 UTC" },
+  { value: "ten-min", label: "10 min before" },
+  { value: "none", label: "None" },
+] as const;
 
 export function EventsCalendarWorkbench({
   overview,
@@ -101,8 +160,27 @@ export function EventsCalendarWorkbench({
   const [feedPayload, setFeedPayload] = useState(() => createSampleEventPayload());
   const [selectedEventId, setSelectedEventId] = useState("");
   const [announceChannelId, setAnnounceChannelId] = useState("");
+  const [seriesName, setSeriesName] = useState("Week Ahead");
+  const [seriesChannelId, setSeriesChannelId] = useState("");
+  const [seriesCadence, setSeriesCadence] = useState("weekly");
+  const [seriesTimezone, setSeriesTimezone] = useState("UTC");
+  const [seriesWeekday, setSeriesWeekday] = useState("1");
+  const [seriesSendTime, setSeriesSendTime] = useState("00:00");
+  const [seriesStartDate, setSeriesStartDate] = useState(() => isoDate(new Date()));
+  const [seriesEndDate, setSeriesEndDate] = useState("");
+  const [seriesHeading, setSeriesHeading] = useState("This Week");
+  const [seriesSubheading, setSeriesSubheading] = useState("Week ahead activities");
+  const [seriesLine, setSeriesLine] = useState("Here is what is coming up.");
+  const [seriesBody, setSeriesBody] = useState("Monday 20:00 - Community night\nWednesday 19:30 - Clips review");
+  const [aliasPreset, setAliasPreset] = useState("events");
+  const [aliasName, setAliasName] = useState("TJARVIS Events");
+  const [aliasAvatarUrl, setAliasAvatarUrl] = useState("");
+  const [reminderPolicy, setReminderPolicy] = useState("ten-min");
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
+  const preferredChannelId = preferredEventChannelId(calendar.channelOptions);
+  const effectiveSourceChannelId = safeChannelId(sourceChannelId, calendar.channelOptions, preferredChannelId);
+  const effectiveSeriesChannelId = safeChannelId(seriesChannelId, calendar.channelOptions, preferredChannelId);
   const activeSourceId = selectedSourceId && hasRecordId(calendar.sources, selectedSourceId)
     ? selectedSourceId
     : stringField(calendar.sources[0], "id") ?? "";
@@ -115,7 +193,24 @@ export function EventsCalendarWorkbench({
   const activeEvent = activeEventId
     ? calendar.events.find((event) => eventId(event) === activeEventId) ?? null
     : null;
-  const effectiveAnnounceChannelId = announceChannelId.trim() || sourceChannelIdFromConfig(activeSource) || "";
+  const effectiveAnnounceChannelId =
+    safeChannelId(announceChannelId, calendar.channelOptions, sourceChannelIdFromConfig(activeSource) || preferredChannelId) ||
+    announceChannelId.trim() ||
+    sourceChannelIdFromConfig(activeSource) ||
+    "";
+  const seriesReminderOffsets = reminderOffsetsForPolicy(reminderPolicy, seriesSendTime);
+  const seriesPayload = buildSeriesWebhookPayload({
+    heading: seriesHeading,
+    subheading: seriesSubheading,
+    line: seriesLine,
+    body: seriesBody,
+    username: aliasName,
+    avatarUrl: aliasAvatarUrl,
+  });
+  const calendarDays = useMemo(
+    () => buildCalendarDays(calendar.events, calendar.series),
+    [calendar.events, calendar.series]
+  );
 
   async function refreshCalendar() {
     await Promise.all([
@@ -145,7 +240,7 @@ export function EventsCalendarWorkbench({
           guild_id: overview.guildId,
           source_kind: sourceKind,
           name: sourceName.trim(),
-          config: sourceChannelId.trim() ? { announcement_channel_id: sourceChannelId.trim() } : {},
+          config: effectiveSourceChannelId ? { announcement_channel_id: effectiveSourceChannelId } : {},
           ...actorPayload(),
         }),
       }),
@@ -156,6 +251,60 @@ export function EventsCalendarWorkbench({
           setSelectedSourceId(id);
         }
         return id ? `Rust created ${stringField(payload, "name") ?? "the source"} (${id}).` : "Rust created the source.";
+      });
+      if (result.ok) {
+        await refreshCalendar();
+      }
+    },
+  });
+
+  const createSeries = useMutation({
+    mutationFn: () =>
+      requestEventsApi<EventSeriesCreatePayload>("events/series", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          guild_id: overview.guildId,
+          channel_id: effectiveSeriesChannelId,
+          name: seriesName.trim(),
+          cadence: seriesCadence,
+          timezone: seriesTimezone.trim() || "UTC",
+          send_weekday: Number.parseInt(seriesWeekday, 10),
+          send_time: seriesSendTime || "00:00",
+          start_date: seriesStartDate,
+          end_date: seriesEndDate || null,
+          content: { payload: seriesPayload },
+          reminder_offsets_minutes: seriesReminderOffsets,
+          ...actorPayload(),
+        }),
+      }),
+    onSuccess: async (result) => {
+      report("Event series created", result, (payload) => {
+        const series = payload?.series;
+        const name = stringField(series, "name") ?? seriesName;
+        const id = stringField(series, "id");
+        return id ? `${name} is queued for materialization (${id}).` : `${name} is queued for materialization.`;
+      });
+      if (result.ok) {
+        await refreshCalendar();
+      }
+    },
+  });
+
+  const setSeriesEnabled = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      requestEventsApi<EventSeriesPatchPayload>(`events/series/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          enabled,
+          ...actorPayload(),
+        }),
+      }),
+    onSuccess: async (result) => {
+      report("Event series updated", result, (payload) => {
+        const enabled = booleanField(payload?.series, "enabled");
+        return enabled === false ? "Series is paused in Rust." : "Series is enabled and queued for top-up.";
       });
       if (result.ok) {
         await refreshCalendar();
@@ -255,7 +404,7 @@ export function EventsCalendarWorkbench({
       }),
     onSuccess: async (result) => {
       report("Announcement queued", result, (payload) => {
-        const mode = payload?.dry_run ? "dry-run" : "live";
+        const mode = payload?.dry_run ? "test mode" : "live";
         return payload?.job_id ? `${mode} webhook job ${payload.job_id} is queued.` : `${mode} webhook job is queued.`;
       });
       if (result.ok) {
@@ -266,6 +415,8 @@ export function EventsCalendarWorkbench({
 
   const busy =
     createSource.isPending ||
+    createSeries.isPending ||
+    setSeriesEnabled.isPending ||
     setSourceEnabled.isPending ||
     deleteSource.isPending ||
     previewFeed.isPending ||
@@ -320,15 +471,14 @@ export function EventsCalendarWorkbench({
               </ToggleGroup>
             </Field>
             <Field className={styles.fullSpan}>
-              <FieldLabel htmlFor="event-source-channel">Announcement channel</FieldLabel>
-              <Input
-                id="event-source-channel"
-                placeholder="Discord channel ID"
-                value={sourceChannelId}
-                onChange={(event) => setSourceChannelId(event.target.value)}
+              <FieldLabel>Announcement channel</FieldLabel>
+              <ChannelSelect
+                channels={calendar.channelOptions}
+                value={effectiveSourceChannelId}
+                onValueChange={setSourceChannelId}
               />
               <FieldDescription>
-                Optional. When supplied, Rust validates automation/webhook readiness before creating the source.
+                Optional. Rust validates automation and webhook readiness before creating the source.
               </FieldDescription>
             </Field>
           </FieldGroup>
@@ -460,23 +610,228 @@ export function EventsCalendarWorkbench({
       <section className={styles.livePanel}>
         <div className={styles.panelHead}>
           <div>
-            <p className="context-label">Week View</p>
-            <h3>Scheduled events and webhooks</h3>
+            <p className="context-label">UTC Calendar</p>
+            <h3>{calendarRangeLabel(calendarDays)}</h3>
           </div>
           <StatusPill state={calendar.eventsState}>{calendar.eventsLabel}</StatusPill>
         </div>
 
-        <div className={styles.weekStrip}>
-          {weekdays.map((day, index) => {
-            const dayEvents = calendar.events.filter((event) => eventWeekday(event) === index);
-            return (
-              <span className={dayEvents.length > 0 ? styles.hasEvent : undefined} key={day}>
-                <b>{day}</b>
-                <small>{dayEvents.length > 0 ? `${dayEvents.length} event(s)` : "Open"}</small>
-              </span>
-            );
-          })}
+        <div className={styles.statGrid}>
+          <EventsStat label="Recurring" value={String(calendar.series.length)} state={calendar.seriesState} />
+          <EventsStat label="Reminders" value={String(calendar.reminders.length)} state={calendar.remindersState} />
+          <EventsStat label="Channels" value={String(calendar.channelOptions.length)} state={calendar.channelsState} />
         </div>
+
+        <div className={styles.calendarGrid} aria-label="Three week event calendar">
+          {calendarDays.map((day) => (
+            <article className={styles.calendarDay} data-today={day.isToday || undefined} key={day.iso}>
+              <div>
+                <b>{day.weekday}</b>
+                <small>{day.label}</small>
+              </div>
+              {day.items.length > 0 ? (
+                <ul>
+                  {day.items.slice(0, 3).map((item) => (
+                    <li data-kind={item.kind} key={`${day.iso}-${item.kind}-${item.id}`}>
+                      <span>{item.kind === "series" ? "Series" : "Event"}</span>
+                      <strong>{item.title}</strong>
+                      <small>{item.detail}</small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <small className={styles.calendarEmpty}>Open</small>
+              )}
+            </article>
+          ))}
+        </div>
+
+        <FieldSet className={styles.seriesComposer}>
+          <div className={styles.panelSubhead}>
+            <span>
+              <FieldLegend>Recurring event</FieldLegend>
+              <FieldDescription>{effectiveSeriesChannelId ? channelNameForId(calendar.channelOptions, effectiveSeriesChannelId) : "Sync channels before creating a series."}</FieldDescription>
+            </span>
+            <StatusPill state={canWrite ? "ready" : "needs-proof"}>{canWrite ? "Owner session" : "Login needed"}</StatusPill>
+          </div>
+
+          <div className={styles.composerGrid}>
+            <FieldGroup className={styles.formGrid}>
+              <Field>
+                <FieldLabel htmlFor="event-series-name">Series name</FieldLabel>
+                <Input id="event-series-name" value={seriesName} onChange={(event) => setSeriesName(event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel>Posting channel</FieldLabel>
+                <ChannelSelect channels={calendar.channelOptions} value={effectiveSeriesChannelId} onValueChange={setSeriesChannelId} />
+              </Field>
+              <Field>
+                <FieldLabel>Cadence</FieldLabel>
+                <SimpleSelect options={cadenceOptions} value={seriesCadence} onValueChange={setSeriesCadence} />
+              </Field>
+              <Field>
+                <FieldLabel>Send day</FieldLabel>
+                <SimpleSelect options={weekdays.map(({ value, label }) => ({ value, label }))} value={seriesWeekday} onValueChange={setSeriesWeekday} />
+                <FieldDescription>{seriesCadence === "daily" ? "Daily series ignore the weekday." : "Weekly cadences align from this weekday."}</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-time">Send time</FieldLabel>
+                <Input id="event-series-time" type="time" value={seriesSendTime} onChange={(event) => setSeriesSendTime(event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-timezone">Timezone</FieldLabel>
+                <Input id="event-series-timezone" value={seriesTimezone} onChange={(event) => setSeriesTimezone(event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-start">Start date</FieldLabel>
+                <Input id="event-series-start" type="date" value={seriesStartDate} onChange={(event) => setSeriesStartDate(event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-end">End date</FieldLabel>
+                <Input id="event-series-end" type="date" value={seriesEndDate} onChange={(event) => setSeriesEndDate(event.target.value)} />
+                <FieldDescription>Leave blank for an indefinite series.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel>Reminder</FieldLabel>
+                <SimpleSelect options={reminderPolicies} value={reminderPolicy} onValueChange={setReminderPolicy} />
+              </Field>
+              <Field>
+                <FieldLabel>Posting alias</FieldLabel>
+                <SimpleSelect
+                  options={aliasPresets}
+                  value={aliasPreset}
+                  onValueChange={(value) => {
+                    setAliasPreset(value);
+                    const preset = aliasPresets.find((item) => item.value === value);
+                    if (preset && value !== "custom") {
+                      setAliasName(preset.username);
+                      setAliasAvatarUrl(preset.avatarUrl);
+                    }
+                  }}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-alias">Alias name</FieldLabel>
+                <Input
+                  id="event-series-alias"
+                  value={aliasName}
+                  onChange={(event) => {
+                    setAliasPreset("custom");
+                    setAliasName(event.target.value);
+                  }}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-avatar">Avatar URL</FieldLabel>
+                <Input
+                  id="event-series-avatar"
+                  value={aliasAvatarUrl}
+                  onChange={(event) => {
+                    setAliasPreset("custom");
+                    setAliasAvatarUrl(event.target.value);
+                  }}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-heading">Heading</FieldLabel>
+                <Input id="event-series-heading" value={seriesHeading} onChange={(event) => setSeriesHeading(event.target.value)} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="event-series-subheading">Subheading</FieldLabel>
+                <Input id="event-series-subheading" value={seriesSubheading} onChange={(event) => setSeriesSubheading(event.target.value)} />
+              </Field>
+              <Field className={styles.fullSpan}>
+                <FieldLabel htmlFor="event-series-line">Message</FieldLabel>
+                <Input id="event-series-line" value={seriesLine} onChange={(event) => setSeriesLine(event.target.value)} />
+              </Field>
+              <Field className={styles.fullSpan}>
+                <FieldLabel htmlFor="event-series-body">Event details</FieldLabel>
+                <Textarea
+                  id="event-series-body"
+                  className={styles.payloadEditor}
+                  value={seriesBody}
+                  onChange={(event) => setSeriesBody(event.target.value)}
+                />
+              </Field>
+            </FieldGroup>
+
+            <section className={styles.discordLivePreview} aria-label="Live Discord message preview">
+              <div className={styles.previewChrome}>
+                <span>{channelNameForId(calendar.channelOptions, effectiveSeriesChannelId) || "#events"}</span>
+                <StatusPill state={seriesReminderOffsets.length > 0 ? "ready" : "watch"}>
+                  {reminderLabel(reminderPolicy, seriesSendTime)}
+                </StatusPill>
+              </div>
+              <DiscordMessagePreview payload={seriesPayload} />
+              <dl className={styles.previewMeta}>
+                <div>
+                  <dt>Cadence</dt>
+                  <dd>{seriesCadenceLabel(seriesCadence, seriesWeekday, seriesSendTime, seriesTimezone)}</dd>
+                </div>
+                <div>
+                  <dt>Runtime</dt>
+                  <dd>{seriesEndDate ? `${seriesStartDate} to ${seriesEndDate}` : `${seriesStartDate} onward`}</dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+
+          <div className={styles.buttonRow}>
+            <Button
+              type="button"
+              disabled={!canWrite || busy || !seriesName.trim() || !effectiveSeriesChannelId || !seriesStartDate}
+              onClick={() => createSeries.mutate()}
+            >
+              <PlusIcon data-icon="inline-start" />
+              Create series
+            </Button>
+          </div>
+        </FieldSet>
+
+        {calendar.series.length > 0 ? (
+          <Table className={styles.eventTable}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Series</TableHead>
+                <TableHead>Schedule</TableHead>
+                <TableHead>Reminders</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {calendar.series.map((series, index) => {
+                const id = stringField(series, "id") ?? `series-${index}`;
+                const enabled = booleanField(series, "enabled") !== false;
+                return (
+                  <TableRow key={id}>
+                    <TableCell>
+                      <strong>{stringField(series, "name") ?? "Recurring event"}</strong>
+                      <small>{channelNameForId(calendar.channelOptions, stringField(series, "channel_id") ?? "")}</small>
+                    </TableCell>
+                    <TableCell>{seriesRowSchedule(series)}</TableCell>
+                    <TableCell>{seriesReminderText(series)}</TableCell>
+                    <TableCell>
+                      <StatusPill state={enabled ? "ready" : "watch"}>{enabled ? "Enabled" : "Paused"}</StatusPill>
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!canWrite || busy}
+                        onClick={() => setSeriesEnabled.mutate({ id, enabled: !enabled })}
+                      >
+                        {enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
+                        {enabled ? "Pause" : "Enable"}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        ) : null}
 
         <FieldSet className={styles.actionConsole}>
           <div className={styles.panelSubhead}>
@@ -487,14 +842,9 @@ export function EventsCalendarWorkbench({
             <StatusPill state={canWrite ? "ready" : "needs-proof"}>{canWrite ? "Owner session" : "Login needed"}</StatusPill>
           </div>
           <Field>
-            <FieldLabel htmlFor="event-announcement-channel">Discord channel</FieldLabel>
-            <Input
-              id="event-announcement-channel"
-              placeholder={sourceChannelIdFromConfig(activeSource) ?? "Discord channel ID"}
-              value={announceChannelId}
-              onChange={(event) => setAnnounceChannelId(event.target.value)}
-            />
-            <FieldDescription>Rust decides dry-run versus live based on the channel and module write mode.</FieldDescription>
+            <FieldLabel>Discord channel</FieldLabel>
+            <ChannelSelect channels={calendar.channelOptions} value={effectiveAnnounceChannelId} onValueChange={setAnnounceChannelId} />
+            <FieldDescription>Rust decides test mode versus live based on channel write mode.</FieldDescription>
           </Field>
           <div className={styles.buttonRow}>
             <Button
@@ -708,12 +1058,90 @@ function EventsStat({ label, value, state }: { label: string; value: string; sta
   );
 }
 
+function SimpleSelect({
+  options,
+  value,
+  onValueChange,
+  disabled,
+}: {
+  options: ReadonlyArray<{ value: string; label: string }>;
+  value: string;
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange} disabled={disabled}>
+      <SelectTrigger className={styles.selectTrigger}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {options.map((option) => (
+            <SelectItem value={option.value} key={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function ChannelSelect({
+  channels,
+  value,
+  onValueChange,
+}: {
+  channels: DiscordChannelRecord[];
+  value: string;
+  onValueChange: (value: string) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange} disabled={channels.length === 0}>
+      <SelectTrigger className={styles.selectTrigger}>
+        <SelectValue placeholder={channels.length > 0 ? "Select channel" : "No cached channels"} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {channels.map((channel) => (
+            <SelectItem value={channel.channel_id} key={channel.channel_id}>
+              {channelLabel(channel)}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function DiscordMessagePreview({
+  payload,
+}: {
+  payload: {
+    content: string;
+    username?: string;
+    avatar_url?: string;
+  };
+}) {
+  const initial = payload.username?.trim().charAt(0).toUpperCase() || "E";
+  return (
+    <div className={styles.discordMessagePreview}>
+      <span className={styles.discordAvatar}>{initial}</span>
+      <div>
+        <strong>{payload.username || "TJARVIS Events"}</strong>
+        <p>{payload.content}</p>
+      </div>
+    </div>
+  );
+}
+
 function useEventsCalendarData(guildId: string) {
   const guild = encodeURIComponent(guildId);
   const eventsQuery = useEventsQuery<EventsPayload>(`events?guild_id=${guild}&limit=10`);
   const sourcesQuery = useEventsQuery<EventSourcesPayload>(`events/sources?guild_id=${guild}`);
   const seriesQuery = useEventsQuery<EventSeriesPayload>(`events/series?guild_id=${guild}&limit=10`);
   const remindersQuery = useEventsQuery<EventRemindersPayload>(`events/reminders?guild_id=${guild}&limit=10`);
+  const channelsQuery = useEventsQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
 
   const events = useMemo(
     () => (eventsQuery.data?.ok ? eventsQuery.data.payload?.events ?? [] : []),
@@ -731,17 +1159,31 @@ function useEventsCalendarData(guildId: string) {
     () => (remindersQuery.data?.ok ? remindersQuery.data.payload?.reminders ?? [] : []),
     [remindersQuery.data]
   );
+  const channels = useMemo(
+    () => (channelsQuery.data?.ok ? channelsQuery.data.payload?.channels ?? [] : []),
+    [channelsQuery.data]
+  );
+  const channelOptions = useMemo(
+    () =>
+      channels
+        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
+    [channels]
+  );
 
   return {
     events,
     sources,
     series,
     reminders,
+    channels,
+    channelOptions,
     nextEventLabel: nextEventLabel(events),
     eventsState: stateFromResult(eventsQuery.data, eventsQuery.isFetching),
     sourcesState: stateFromResult(sourcesQuery.data, sourcesQuery.isFetching),
     seriesState: stateFromResult(seriesQuery.data, seriesQuery.isFetching),
     remindersState: stateFromResult(remindersQuery.data, remindersQuery.isFetching),
+    channelsState: stateFromResult(channelsQuery.data, channelsQuery.isFetching),
     eventsLabel: labelFromResult(eventsQuery.data, eventsQuery.isFetching),
     sourcesLabel: labelFromResult(sourcesQuery.data, sourcesQuery.isFetching),
     eventsDetail: eventsQuery.data?.ok
@@ -800,7 +1242,7 @@ async function requestEventsApi<T>(path: string, init: RequestInit): Promise<Api
 
 function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
   if (isFetching && !result) {
-    return "dry-run";
+    return "test-mode";
   }
   if (!result) {
     return "watch";
@@ -853,9 +1295,218 @@ function proofLabel(state: ReadinessState) {
   return "Watch";
 }
 
+type CalendarItem = {
+  id: string;
+  kind: "event" | "series";
+  title: string;
+  detail: string;
+};
+
+type CalendarDay = {
+  iso: string;
+  weekday: string;
+  label: string;
+  isToday: boolean;
+  items: CalendarItem[];
+};
+
+function buildCalendarDays(events: EventRecord[], series: EventSeriesRecord[]): CalendarDay[] {
+  const today = new Date();
+  const weekStart = utcMonday(today);
+  const todayIso = isoDate(today);
+
+  return Array.from({ length: 21 }, (_, index) => {
+    const date = addUtcDays(weekStart, index);
+    const iso = isoDate(date);
+    const eventItems = events
+      .filter((event) => eventIsoDate(event) === iso)
+      .map((event) => ({
+        id: eventId(event) ?? `${iso}-${eventTitle(event)}`,
+        kind: "event" as const,
+        title: eventTitle(event),
+        detail: eventTimeLabel(event),
+      }));
+    const seriesItems = series
+      .filter((record) => booleanField(record, "enabled") !== false && seriesOccursOn(record, date))
+      .map((record) => ({
+        id: stringField(record, "id") ?? `${iso}-${stringField(record, "name") ?? "series"}`,
+        kind: "series" as const,
+        title: stringField(record, "name") ?? "Recurring event",
+        detail: `${stringField(record, "send_time") ?? "00:00"} ${stringField(record, "timezone") ?? "UTC"}`,
+      }));
+
+    return {
+      iso,
+      weekday: weekdays[index % 7].short,
+      label: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(date),
+      isToday: iso === todayIso,
+      items: [...eventItems, ...seriesItems],
+    };
+  });
+}
+
+function calendarRangeLabel(days: CalendarDay[]) {
+  const first = days[0]?.label ?? "Calendar";
+  const lastDay = days[days.length - 1];
+  if (!lastDay) {
+    return "Events";
+  }
+  const year = parseIsoDate(lastDay.iso)?.getUTCFullYear();
+  return year ? `${first} to ${lastDay.label}, ${year}` : `${first} to ${lastDay.label}`;
+}
+
+function seriesOccursOn(series: EventSeriesRecord, date: Date) {
+  const cadence = stringField(series, "cadence") ?? "weekly";
+  const start = parseIsoDate(stringField(series, "start_date") ?? "");
+  const end = parseIsoDate(stringField(series, "end_date") ?? "");
+  if (!start || date < start || (end && date > end)) {
+    return false;
+  }
+  if (cadence === "daily") {
+    return true;
+  }
+
+  const sendWeekday = numberField(series, "send_weekday") ?? 1;
+  const first = alignUtcDateToWeekday(start, sendWeekday);
+  if (date < first || utcWeekdayNumber(date) !== sendWeekday) {
+    return false;
+  }
+
+  const cadenceWeeks = cadence === "triweekly" ? 3 : cadence === "biweekly" ? 2 : 1;
+  const days = daysBetween(first, date);
+  return days % 7 === 0 && (days / 7) % cadenceWeeks === 0;
+}
+
+function seriesRowSchedule(series: EventSeriesRecord) {
+  const cadence = stringField(series, "cadence") ?? "weekly";
+  const weekday = String(numberField(series, "send_weekday") ?? 1);
+  const time = stringField(series, "send_time") ?? "00:00";
+  const timezone = stringField(series, "timezone") ?? "UTC";
+  const endDate = stringField(series, "end_date");
+  const startDate = stringField(series, "start_date");
+  const range = endDate ? `${startDate ?? "now"} to ${endDate}` : `${startDate ?? "now"} onward`;
+  return `${seriesCadenceLabel(cadence, weekday, time, timezone)}; ${range}`;
+}
+
+function seriesCadenceLabel(cadence: string, weekday: string, sendTime: string, timezone: string) {
+  if (cadence === "daily") {
+    return `Daily at ${sendTime || "00:00"} ${timezone || "UTC"}`;
+  }
+  const weekdayLabel = weekdays.find((item) => item.value === weekday)?.label ?? "Monday";
+  const cadenceLabel = cadenceOptions.find((item) => item.value === cadence)?.label ?? "Weekly";
+  return `${cadenceLabel} on ${weekdayLabel} at ${sendTime || "00:00"} ${timezone || "UTC"}`;
+}
+
+function seriesReminderText(series: EventSeriesRecord) {
+  const offsets = numberArrayField(series, "reminder_offsets_minutes");
+  if (offsets.length === 0) {
+    return "None";
+  }
+  return offsets.map(formatReminderOffset).join(", ");
+}
+
+function buildSeriesWebhookPayload({
+  heading,
+  subheading,
+  line,
+  body,
+  username,
+  avatarUrl,
+}: {
+  heading: string;
+  subheading: string;
+  line: string;
+  body: string;
+  username: string;
+  avatarUrl: string;
+}) {
+  const lines = [
+    heading.trim() ? `**${heading.trim()}**` : "",
+    subheading.trim() ? `_${subheading.trim()}_` : "",
+    line.trim(),
+    body.trim(),
+  ].filter(Boolean);
+  return {
+    content: lines.join("\n"),
+    allowed_mentions: {
+      parse: [],
+      users: [],
+      roles: [],
+      replied_user: false,
+    },
+    ...(username.trim() ? { username: username.trim() } : {}),
+    ...(isHttpUrl(avatarUrl) ? { avatar_url: avatarUrl.trim() } : {}),
+  };
+}
+
+function reminderOffsetsForPolicy(policy: string, sendTime: string) {
+  if (policy === "ten-min") {
+    return [10];
+  }
+  if (policy === "daily-00") {
+    const minutes = minutesSinceMidnight(sendTime);
+    return [minutes > 0 ? minutes : 1440];
+  }
+  return [];
+}
+
+function reminderLabel(policy: string, sendTime: string) {
+  if (policy === "ten-min") {
+    return "10 min before";
+  }
+  if (policy === "daily-00") {
+    return `00 UTC (${formatReminderOffset(reminderOffsetsForPolicy(policy, sendTime)[0] ?? 1440)})`;
+  }
+  return "No reminder";
+}
+
+function formatReminderOffset(offset: number) {
+  if (offset % 1440 === 0) {
+    const days = offset / 1440;
+    return days === 1 ? "1 day before" : `${days} days before`;
+  }
+  if (offset % 60 === 0) {
+    const hours = offset / 60;
+    return hours === 1 ? "1 hour before" : `${hours} hours before`;
+  }
+  return offset === 1 ? "1 minute before" : `${offset} minutes before`;
+}
+
+function preferredEventChannelId(channels: DiscordChannelRecord[]) {
+  return (
+    channels.find((channel) => {
+      const name = channel.name?.toLowerCase() ?? "";
+      return ["events", "event", "calendar", "schedule"].some((keyword) => name.includes(keyword));
+    })?.channel_id ??
+    channels[0]?.channel_id ??
+    ""
+  );
+}
+
+function safeChannelId(value: string, channels: DiscordChannelRecord[], fallback = "") {
+  const trimmed = value.trim();
+  if (trimmed && channels.some((channel) => channel.channel_id === trimmed)) {
+    return trimmed;
+  }
+  if (fallback && channels.some((channel) => channel.channel_id === fallback)) {
+    return fallback;
+  }
+  return channels[0]?.channel_id ?? "";
+}
+
 function stringField(record: EventRecord | null | undefined, key: string) {
   const value = record?.[key];
   return typeof value === "string" && value.trim() ? value : null;
+}
+
+function numberField(record: EventRecord | null | undefined, key: string) {
+  const value = record?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function numberArrayField(record: EventRecord | null | undefined, key: string) {
+  const value = record?.[key];
+  return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
 }
 
 function booleanField(record: EventRecord | null | undefined, key: string) {
@@ -882,19 +1533,6 @@ function eventTitle(event: EventRecord | null | undefined) {
   return stringField(event, "title") ?? stringField(event, "name") ?? "Queued event";
 }
 
-function eventWeekday(event: EventRecord) {
-  const start = stringField(event, "starts_at") ?? stringField(event, "start_at") ?? stringField(event, "start_time");
-  if (!start) {
-    return -1;
-  }
-  const time = Date.parse(start);
-  if (Number.isNaN(time)) {
-    return -1;
-  }
-  const day = new Date(time).getUTCDay();
-  return day === 0 ? 6 : day - 1;
-}
-
 function eventTimeLabel(event: EventRecord | null | undefined) {
   const start = stringField(event, "starts_at") ?? stringField(event, "start_at") ?? stringField(event, "start_time");
   const end = stringField(event, "ends_at") ?? stringField(event, "end_at") ?? stringField(event, "end_time");
@@ -903,6 +1541,15 @@ function eventTimeLabel(event: EventRecord | null | undefined) {
   }
   const startLabel = formatDateTime(start);
   return end ? `${startLabel} to ${formatDateTime(end)}` : startLabel;
+}
+
+function eventIsoDate(event: EventRecord | null | undefined) {
+  const start = stringField(event, "starts_at") ?? stringField(event, "start_at") ?? stringField(event, "start_time");
+  if (!start) {
+    return null;
+  }
+  const time = Date.parse(start);
+  return Number.isNaN(time) ? null : isoDate(new Date(time));
 }
 
 function formatDateTime(value: string) {
@@ -942,6 +1589,84 @@ function sourceChannelIdFromConfig(source: EventRecord | null | undefined) {
   }
   const value = (config as Record<string, unknown>).announcement_channel_id;
   return typeof value === "string" && value.trim() ? value : null;
+}
+
+function channelNameForId(channels: DiscordChannelRecord[], channelId: string) {
+  if (!channelId) {
+    return "";
+  }
+  const channel = channels.find((item) => item.channel_id === channelId);
+  return channel?.name ? `#${channel.name}` : shortChannel(channelId);
+}
+
+function channelLabel(channel: DiscordChannelRecord) {
+  const name = channel.name ? `#${channel.name}` : shortChannel(channel.channel_id);
+  const flags = [
+    channel.bot_can_send_messages ? "send" : "no-send",
+    channel.bot_can_manage_webhooks ? "webhooks" : "no-webhooks",
+  ];
+  return `${name} (${flags.join(", ")})`;
+}
+
+function shortChannel(channelId: string) {
+  return channelId ? `#...${channelId.slice(-6)}` : "#unknown";
+}
+
+function isoDate(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function parseIsoDate(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return null;
+  }
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
+function utcMonday(date: Date) {
+  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = utc.getUTCDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  return addUtcDays(utc, offset);
+}
+
+function addUtcDays(date: Date, days: number) {
+  const next = new Date(date);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+}
+
+function utcWeekdayNumber(date: Date) {
+  const day = date.getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
+function alignUtcDateToWeekday(date: Date, weekday: number) {
+  const offset = (weekday - utcWeekdayNumber(date) + 7) % 7;
+  return addUtcDays(date, offset);
+}
+
+function daysBetween(start: Date, end: Date) {
+  const millisecondsPerDay = 24 * 60 * 60 * 1000;
+  return Math.round((end.getTime() - start.getTime()) / millisecondsPerDay);
+}
+
+function minutesSinceMidnight(value: string) {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) {
+    return 0;
+  }
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function isHttpUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 function createSampleEventPayload() {

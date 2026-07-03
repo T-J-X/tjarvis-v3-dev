@@ -1,0 +1,30 @@
+- generic [active] [ref=e1]:
+  - main [ref=e2]:
+    - generic "Welcome, to the last bot you will ever need." [ref=e3]:
+      - generic [ref=e4]:
+        - generic [ref=e5]:
+          - generic [ref=e6]: TJ
+          - generic [ref=e7]:
+            - strong [ref=e8]: TJARVIS V3
+            - generic [ref=e9]: TJARVIS Test Guild
+        - generic [ref=e10]:
+          - paragraph [ref=e11]: Owner session
+          - heading "Welcome, to the last bot you will ever need." [level=1] [ref=e13]
+          - generic [ref=e14]:
+            - text: Custom Discord AIO, created by
+            - generic "TJX" [ref=e15]: TJX TJX TJX
+      - generic [ref=e16]:
+        - generic [ref=e17]:
+          - text: Authenticate with Discord to unlock protected controls. First use grants access to the server owner and the
+          - strong [ref=e18]: Administrator
+          - text: role; role rules can be adjusted later in the admin panel.
+        - generic [ref=e19]:
+          - link "Continue with Discord admin login" [ref=e20] [cursor=pointer]:
+            - /url: /admin/auth/discord/start?guild_id=1521789484956516402&return_to=%2Fadmin
+            - img
+            - text: Continue with Discord
+            - img
+          - link "Back to console" [ref=e21] [cursor=pointer]:
+            - /url: /admin
+  - region "Notifications alt+T"
+  - alert [ref=e22]

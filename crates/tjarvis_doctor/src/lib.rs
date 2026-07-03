@@ -132,7 +132,7 @@ pub async fn run_initial(config: &AppConfig, pool: &PgPool) -> DoctorReport {
             "Run Doctor and permission checks before enabling live Discord writes.",
         )
     } else {
-        ok("writes.mode", "write mode is dry_run")
+        ok("writes.mode", "write mode is Test mode")
     });
 
     checks.push(match tjarvis_db::check(pool).await {
@@ -310,7 +310,7 @@ pub fn discord_invite_url(application_id: &str) -> Option<String> {
 pub fn live_webhook_blockers(config: &AppConfig) -> Vec<String> {
     let mut blockers = Vec::new();
     if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS_WRITE_MODE is dry_run".to_owned());
+        blockers.push("TJARVIS write mode is Test mode".to_owned());
     }
     if config.discord.token.is_none() {
         blockers.push("DISCORD_TOKEN is not configured".to_owned());

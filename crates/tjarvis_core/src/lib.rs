@@ -31,7 +31,10 @@ impl WriteMode {
 
 impl fmt::Display for WriteMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(match self {
+            Self::DryRun => "test_mode",
+            Self::Live => "live",
+        })
     }
 }
 

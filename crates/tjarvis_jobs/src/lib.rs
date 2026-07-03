@@ -12,7 +12,6 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Stdio},
-    str::FromStr,
     time::Duration,
 };
 use tjarvis_config::AppConfig;
@@ -346,10 +345,7 @@ async fn record_polls_lifecycle_delivery(
     let requested_write_mode = requested_write_mode(pool, receipt.guild_id).await?;
     let live_allowed =
         effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let mut blockers = tjarvis_doctor::live_webhook_blockers(config);
-    if !live_allowed {
-        blockers.push("guild runtime write_mode is dry_run".to_owned());
-    }
+    let mut blockers = live_webhook_blockers(config, live_allowed);
     if active_webhook.is_none() {
         blockers.push("no active webhook configured for channel".to_owned());
     }
@@ -378,7 +374,7 @@ async fn record_polls_lifecycle_delivery(
         "requested_write_mode": requested_write_mode,
         "blockers": blockers,
         "note": if dry_run {
-            "poll/giveaway delivery queued as dry-run"
+            "poll/giveaway delivery queued as test mode"
         } else if operation == "edit" {
             "poll/giveaway Discord message update queued"
         } else {
@@ -456,13 +452,22 @@ async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<St
 }
 
 fn effective_write_mode(config: &AppConfig, requested: Option<&str>) -> WriteMode {
-    if !config.write_mode.allows_live_writes() {
-        return WriteMode::DryRun;
-    }
-
     requested
         .and_then(|value| value.parse::<WriteMode>().ok())
-        .unwrap_or(WriteMode::DryRun)
+        .unwrap_or(config.write_mode)
+}
+
+fn live_webhook_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
+    let mut blockers = tjarvis_doctor::live_webhook_blockers(config);
+    if live_allowed {
+        blockers.retain(|blocker| blocker != "TJARVIS write mode is Test mode");
+    } else if !blockers
+        .iter()
+        .any(|blocker| blocker == "guild runtime write mode is Test mode")
+    {
+        blockers.push("guild runtime write mode is Test mode".to_owned());
+    }
+    blockers
 }
 
 fn poll_results_payload(
@@ -572,7 +577,13 @@ async fn process_translation_reaction_mirror(
         }));
     }
 
-    let blockers = live_reaction_mirror_blockers(config);
+    let requested_write_mode = match mirror.guild_id.as_deref() {
+        Some(guild_id) => requested_write_mode(pool, guild_id).await?,
+        None => None,
+    };
+    let live_allowed =
+        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
+    let blockers = live_reaction_mirror_blockers(config, live_allowed);
     if mirror.dry_run || !blockers.is_empty() {
         tjarvis_db::update_translation_reaction_mirror_status(
             pool,
@@ -582,8 +593,9 @@ async fn process_translation_reaction_mirror(
             json!({
                 "job_id": job.id,
                 "processed_at": Utc::now(),
+                "requested_write_mode": requested_write_mode,
                 "blockers": blockers,
-                "note": "dry-run reaction mirror; no Discord reaction request was sent"
+                "note": "test mode reaction mirror; no Discord reaction request was sent"
             }),
             None,
         )
@@ -822,18 +834,22 @@ fn event_series_occurrences(
         .with_context(|| format!("invalid event series timezone: {}", series.timezone))?;
     let send_time = NaiveTime::parse_from_str(&series.send_time, "%H:%M")
         .with_context(|| format!("invalid event series send_time: {}", series.send_time))?;
-    let cadence_weeks = match series.cadence.as_str() {
-        "weekly" => 1,
-        "biweekly" => 2,
-        "triweekly" => 3,
+    let cadence = match series.cadence.as_str() {
+        "daily" => EventSeriesCadence::Days(1),
+        "weekly" => EventSeriesCadence::Weeks(1),
+        "biweekly" => EventSeriesCadence::Weeks(2),
+        "triweekly" => EventSeriesCadence::Weeks(3),
         other => bail!("unsupported event series cadence: {other}"),
     };
 
     let local_today = now.with_timezone(&tz).date_naive();
     let horizon_local_date = horizon.with_timezone(&tz).date_naive();
-    let mut occurrence_date = align_to_weekday(series.start_date, series.send_weekday)?;
+    let mut occurrence_date = match cadence {
+        EventSeriesCadence::Days(_) => series.start_date,
+        EventSeriesCadence::Weeks(_) => align_to_weekday(series.start_date, series.send_weekday)?,
+    };
     while occurrence_date < local_today {
-        occurrence_date += ChronoDuration::weeks(cadence_weeks);
+        occurrence_date = cadence.advance(occurrence_date);
     }
 
     let mut occurrences = Vec::new();
@@ -847,10 +863,25 @@ fn event_series_occurrences(
         if send_at >= now && send_at <= horizon {
             occurrences.push((occurrence_date, send_at));
         }
-        occurrence_date += ChronoDuration::weeks(cadence_weeks);
+        occurrence_date = cadence.advance(occurrence_date);
     }
 
     Ok(occurrences)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum EventSeriesCadence {
+    Days(i64),
+    Weeks(i64),
+}
+
+impl EventSeriesCadence {
+    fn advance(self, date: NaiveDate) -> NaiveDate {
+        match self {
+            Self::Days(days) => date + ChronoDuration::days(days),
+            Self::Weeks(weeks) => date + ChronoDuration::weeks(weeks),
+        }
+    }
 }
 
 fn align_to_weekday(start_date: NaiveDate, send_weekday: i32) -> Result<NaiveDate> {
@@ -962,7 +993,10 @@ async fn process_scheduled_announcement(
         None
     };
     let webhook_id = configured_webhook_id.or(channel_webhook_id);
-    let blockers = tjarvis_doctor::live_webhook_blockers(config);
+    let requested_write_mode = requested_write_mode(pool, &announcement.guild_id).await?;
+    let live_allowed =
+        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
+    let blockers = live_webhook_blockers(config, live_allowed);
     let dry_run = !blockers.is_empty() || webhook_id.is_none();
     let actor_user_id = job
         .payload
@@ -976,9 +1010,10 @@ async fn process_scheduled_announcement(
         "source_job_id": job.id,
         "configured_webhook_id": configured_webhook_id,
         "resolved_webhook_id": webhook_id,
+        "requested_write_mode": requested_write_mode,
         "blockers": blockers,
         "note": if dry_run {
-            "scheduled announcement queued as dry-run delivery"
+            "scheduled announcement queued as test mode delivery"
         } else {
             "scheduled announcement queued for live webhook delivery"
         },
@@ -1086,7 +1121,10 @@ async fn process_event_reminder(
         None
     };
     let webhook_id = configured_webhook_id.or(channel_webhook_id);
-    let blockers = tjarvis_doctor::live_webhook_blockers(config);
+    let requested_write_mode = requested_write_mode(pool, &reminder.guild_id).await?;
+    let live_allowed =
+        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
+    let blockers = live_webhook_blockers(config, live_allowed);
     let dry_run = !blockers.is_empty() || webhook_id.is_none();
     let actor_user_id = job
         .payload
@@ -1102,9 +1140,10 @@ async fn process_event_reminder(
         "source_job_id": job.id,
         "configured_webhook_id": configured_webhook_id,
         "resolved_webhook_id": webhook_id,
+        "requested_write_mode": requested_write_mode,
         "blockers": blockers,
         "note": if dry_run {
-            "event reminder queued as dry-run delivery"
+            "event reminder queued as test mode delivery"
         } else {
             "event reminder queued for live webhook delivery"
         },
@@ -1211,7 +1250,7 @@ async fn process_autorole_assignment(
                 "processed_at": Utc::now(),
                 "blockers": blockers,
                 "note": if dry_run {
-                    "dry-run autorole worker; no Discord role was assigned"
+                    "test mode autorole worker; no Discord role was assigned"
                 } else {
                     "live autorole worker blocked before Discord role assignment"
                 }
@@ -1350,7 +1389,7 @@ async fn process_reaction_role_assignment(
                 "blockers": blockers,
                 "action": assignment.action,
                 "note": if dry_run {
-                    "dry-run reaction role worker; no Discord role was changed"
+                    "test mode reaction role worker; no Discord role was changed"
                 } else {
                     "live reaction role worker blocked before Discord role mutation"
                 }
@@ -1470,7 +1509,7 @@ async fn process_moderation_action(
             json!({
                 "job_id": job.id,
                 "processed_at": Utc::now(),
-                "note": "dry-run moderation action; no Discord request was sent"
+                "note": "test mode moderation action; no Discord request was sent"
             }),
         )
         .await?;
@@ -1791,9 +1830,6 @@ async fn live_moderation_action_blockers(
     action: &tjarvis_db::ModerationActionExecutionRecord,
 ) -> Result<Vec<String>> {
     let mut blockers = Vec::new();
-    if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS_WRITE_MODE is dry_run".to_owned());
-    }
 
     let Some(guild_id) = action.guild_id.as_deref() else {
         blockers.push("moderation action has no guild_id".to_owned());
@@ -1804,7 +1840,7 @@ async fn live_moderation_action_blockers(
         requested_write_mode(pool, guild_id).await?.as_deref(),
     ) != WriteMode::Live
     {
-        blockers.push("guild runtime write mode is dry_run".to_owned());
+        blockers.push("guild runtime write mode is Test mode".to_owned());
     }
 
     if action.target_user_id.as_deref().is_none() {
@@ -2050,7 +2086,7 @@ async fn process_automod_action(
             json!({
                 "job_id": job.id,
                 "processed_at": Utc::now(),
-                "note": "dry-run automod action; no Discord request was sent"
+                "note": "test mode automod action; no Discord request was sent"
             }),
         )
         .await?;
@@ -2301,9 +2337,6 @@ async fn live_automod_action_blockers(
     action: &tjarvis_db::AutomodActionExecutionRecord,
 ) -> Result<Vec<String>> {
     let mut blockers = Vec::new();
-    if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS_WRITE_MODE is dry_run".to_owned());
-    }
 
     let Some(guild_id) = action.guild_id.as_deref() else {
         blockers.push("automod action has no guild_id".to_owned());
@@ -2314,7 +2347,7 @@ async fn live_automod_action_blockers(
         requested_write_mode(pool, guild_id).await?.as_deref(),
     ) != WriteMode::Live
     {
-        blockers.push("guild runtime write mode is dry_run".to_owned());
+        blockers.push("guild runtime write mode is Test mode".to_owned());
     }
 
     match action.action_kind.as_str() {
@@ -2497,24 +2530,16 @@ async fn live_role_assignment_blockers(
     context: &str,
 ) -> Result<Vec<String>> {
     let mut blockers = Vec::new();
-    if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS_WRITE_MODE is dry_run".to_owned());
-    }
     if config.discord.token.is_none() {
         blockers.push("DISCORD_TOKEN is not configured".to_owned());
     }
-    let requested_write_mode =
-        tjarvis_db::get_guild_setting(pool, guild_id, RUNTIME_WRITE_MODE_SETTING).await?;
-    let requested_write_mode = requested_write_mode
-        .as_ref()
-        .and_then(|record| record.value.get("write_mode"))
-        .and_then(Value::as_str)
-        .unwrap_or("dry_run");
-    if !WriteMode::from_str(requested_write_mode)
-        .map(|mode| mode.allows_live_writes())
-        .unwrap_or(false)
+    if !effective_write_mode(
+        config,
+        requested_write_mode(pool, guild_id).await?.as_deref(),
+    )
+    .allows_live_writes()
     {
-        blockers.push("guild runtime write mode is dry_run".to_owned());
+        blockers.push("guild runtime write mode is Test mode".to_owned());
     }
     if !blockers.is_empty() {
         return Ok(blockers);
@@ -2851,16 +2876,23 @@ async fn process_webhook_delivery(
     };
 
     let broad_ping_detected = payload.contains_broad_ping();
-    let blockers = tjarvis_doctor::live_webhook_blockers(config);
+    let requested_write_mode = match delivery.guild_id.as_deref() {
+        Some(guild_id) => requested_write_mode(pool, guild_id).await?,
+        None => None,
+    };
+    let live_allowed =
+        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
+    let blockers = live_webhook_blockers(config, live_allowed);
     let operation = webhook_delivery_operation(&delivery.request_metadata);
     if delivery.dry_run || !blockers.is_empty() {
         let response_metadata = json!({
             "job_id": job.id,
             "processed_at": Utc::now(),
+            "requested_write_mode": requested_write_mode,
             "blockers": blockers,
             "broad_ping_detected": broad_ping_detected,
             "operation": operation,
-            "note": "dry-run worker; no Discord webhook request was sent"
+            "note": "test mode worker; no Discord webhook request was sent"
         });
         tjarvis_db::update_webhook_delivery_status(
             pool,
@@ -3173,13 +3205,13 @@ fn parse_reaction_mirror_id(payload: &Value) -> Result<Uuid> {
         .context("translation.reaction_mirror reaction_mirror_id must be a UUID")
 }
 
-fn live_reaction_mirror_blockers(config: &AppConfig) -> Vec<&'static str> {
+fn live_reaction_mirror_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
     let mut blockers = Vec::new();
-    if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS_WRITE_MODE is dry_run");
+    if !live_allowed {
+        blockers.push("guild runtime write mode is Test mode".to_owned());
     }
     if config.discord.token.is_none() {
-        blockers.push("DISCORD_TOKEN is not configured");
+        blockers.push("DISCORD_TOKEN is not configured".to_owned());
     }
     blockers
 }
@@ -3777,6 +3809,46 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(dates, vec!["2026-07-06", "2026-07-20", "2026-08-03"]);
         assert_eq!(occurrences[0].1.to_rfc3339(), "2026-07-05T23:00:00+00:00");
+    }
+
+    #[test]
+    fn event_series_occurrences_support_daily_cadence() {
+        let series = tjarvis_db::EventSeriesRecord {
+            id: Uuid::new_v4(),
+            guild_id: "guild".to_owned(),
+            channel_id: "channel".to_owned(),
+            name: "Daily Standup".to_owned(),
+            cadence: "daily".to_owned(),
+            timezone: "UTC".to_owned(),
+            send_weekday: 1,
+            send_time: "00:00".to_owned(),
+            start_date: NaiveDate::from_ymd_opt(2026, 7, 3).unwrap(),
+            end_date: Some(NaiveDate::from_ymd_opt(2026, 7, 6).unwrap()),
+            enabled: true,
+            content: json!({ "payload": tjarvis_webhooks::WebhookPayload::dry_run_test("hello") }),
+            reminder_offsets_minutes: vec![10],
+            materialized_until: None,
+            job_id: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let now = DateTime::parse_from_rfc3339("2026-07-03T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let horizon = DateTime::parse_from_rfc3339("2026-07-10T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let occurrences = event_series_occurrences(&series, now, horizon).unwrap();
+
+        let dates = occurrences
+            .iter()
+            .map(|(date, _)| date.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            dates,
+            vec!["2026-07-03", "2026-07-04", "2026-07-05", "2026-07-06"]
+        );
     }
 
     #[test]

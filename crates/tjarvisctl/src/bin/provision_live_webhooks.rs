@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
 
     let pool = tjarvis_db::connect(config.database_url.expose_secret()).await?;
     tjarvis_db::ensure_guild(&pool, &guild_id).await?;
+    validate_channels_ready(&pool, &guild_id, &args.channel_ids).await?;
 
     for module in &args.enable_modules {
         tjarvis_db::set_module_enabled(&pool, &guild_id, module, true, actor_user_id.as_deref())
@@ -94,6 +95,7 @@ async fn main() -> Result<()> {
                 guild_id: &guild_id,
                 channel_id,
                 name: &args.webhook_name,
+                avatar_url: None,
                 discord_webhook_id: Some(&created.id),
                 token_ciphertext: Some(&sealed),
                 status: "active",
@@ -135,5 +137,44 @@ fn validate_snowflake(value: &str) -> Result<()> {
     if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
         bail!("invalid Discord channel id: {value}");
     }
+    Ok(())
+}
+
+async fn validate_channels_ready(
+    pool: &sqlx::PgPool,
+    guild_id: &str,
+    channel_ids: &[String],
+) -> Result<()> {
+    for channel_id in channel_ids {
+        let record = tjarvis_db::get_discord_channel_cache(pool, guild_id, channel_id)
+            .await?
+            .with_context(|| {
+                format!(
+                    "channel {channel_id} is not in the synced Discord cache; sync channels and try again"
+                )
+            })?;
+        let mut blockers = Vec::new();
+        if !matches!(record.kind.as_str(), "text" | "announcement") {
+            blockers.push(format!("channel kind is {}", record.kind));
+        }
+        if !record.bot_can_view {
+            blockers.push("missing View Channel".to_owned());
+        }
+        if !record.bot_can_send_messages {
+            blockers.push("missing Send Messages".to_owned());
+        }
+        if !record.bot_can_manage_webhooks {
+            blockers.push("missing Manage Webhooks".to_owned());
+        }
+        if !blockers.is_empty() {
+            let name = record.name.as_deref().unwrap_or(&record.channel_id);
+            bail!(
+                "webhook channel #{name} ({}) is not ready for live provisioning: {}",
+                record.channel_id,
+                blockers.join("; ")
+            );
+        }
+    }
+
     Ok(())
 }

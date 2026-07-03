@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { moduleHubIds, proofQueue, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
-import { findModule, findStudioById, findStudioForRoute, launchProgress, normalizeRoute } from "@/components/data/route-helpers";
+import { findModule, findStudioById, findStudioForRoute, launchProgress, normalizeRoute, studioWorkspaceHref } from "@/components/data/route-helpers";
 import { FlowTabsShowcase } from "@/components/console/flow-panel";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { StatusIcon, StatusPill, statusClass, statusLabel, toReadiness } from "@/components/shared/status";
@@ -39,7 +39,7 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
         <div className={styles.statusRail}>
           <span>
             <strong>{overview.guildName}</strong>
-            <small>{overview.writeMode === "live" ? "Live mode armed" : "Dry-run protected"}</small>
+            <small>{overview.writeMode === "live" ? "Live Discord armed" : "Test mode protected"}</small>
           </span>
           <span>
             <strong>{launchProgress()}%</strong>
@@ -47,11 +47,8 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
           </span>
           <Progress value={launchProgress()} />
           <div className={styles.statusActions}>
-            <StatusPill state={overview.apiMode === "rust" ? "ready" : "dry-run"}>
-              {overview.apiMode === "rust" ? "Server data" : "Sample data"}
-            </StatusPill>
-            <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
-              {overview.writeMode === "live" ? "Live armed" : "Dry-run"}
+            <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
+              {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
             </StatusPill>
           </div>
         </div>
@@ -126,7 +123,7 @@ export function ModuleLaunchCard({ item }: { item: ModuleItem }) {
         </Button>
         {studio ? (
           <Button asChild size="sm" variant="outline">
-            <Link href={studio.href}>Studio</Link>
+            <Link href={studioWorkspaceHref(studio)}>Studio</Link>
           </Button>
         ) : null}
       </div>
@@ -153,7 +150,7 @@ export function StudioShelf() {
         {studios.map((studio) => {
           const Icon = studioIcons[studio.theme];
           return (
-            <Link href={studio.href} className={cn(styles.shelfRow, statusClass(studio.status))} key={studio.id}>
+            <Link href={studioWorkspaceHref(studio)} className={cn(styles.shelfRow, statusClass(studio.status))} key={studio.id}>
               <span className={cn("module-icon", statusClass(studio.status))}>
                 <Icon />
               </span>
@@ -178,8 +175,8 @@ export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
           <p className="context-label">Proof Queue</p>
           <h2>Fastest safe path to live confidence.</h2>
         </div>
-        <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
-          {overview.writeMode === "live" ? "Live armed" : "Dry-run"}
+        <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
+          {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
         </StatusPill>
       </div>
       <ScrollArea className={styles.proofScroll}>

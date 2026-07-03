@@ -29,8 +29,8 @@ export function MobileAppBar({
         <strong>TJARVIS V3</strong>
         <span>{overview.guildName}</span>
       </Link>
-      <StatusPill state={overview.writeMode === "live" ? "blocked" : "dry-run"}>
-        {overview.writeMode === "live" ? "Live" : "Dry-run"}
+      <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
+        {overview.writeMode === "live" ? "Live" : "Test"}
       </StatusPill>
       <DiscordSessionButton
         overview={overview}

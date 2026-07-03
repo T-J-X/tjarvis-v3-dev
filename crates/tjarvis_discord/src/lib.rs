@@ -729,7 +729,7 @@ pub fn initial_command_names() -> Vec<&'static str> {
     vec![
         "/tjarvis status",
         "/tjarvis doctor",
-        "/tjarvis dryrun",
+        "/tjarvis testmode",
         "/tjarvis live",
         "/tjarvis modules",
         "/tjarvis backup",
@@ -756,7 +756,7 @@ pub fn initial_command_builders() -> Vec<CreateCommand> {
                 "Show daemon, DB, Discord, and write-mode status",
             ))
             .add_option(subcommand("doctor", "Run the readiness Doctor"))
-            .add_option(subcommand("dryrun", "Request dry-run mode for this guild"))
+            .add_option(subcommand("testmode", "Request test mode for this guild"))
             .add_option(subcommand(
                 "live",
                 "Request live mode after Doctor gates pass",
@@ -1208,7 +1208,7 @@ async fn process_automod_message(
             "requested_write_mode": requested.as_deref(),
             "live_requested": live_requested,
             "note": if dry_run {
-                "automod evaluated in dry-run/shadow mode; no Discord action was queued"
+                "automod evaluated in test mode/shadow mode; no Discord action was queued"
             } else {
                 "live automod action queued for the durable Discord executor"
             }
@@ -1366,7 +1366,7 @@ async fn process_translation_message(
             channel_id = %source_channel_id,
             route_count,
             group_count = enabled_group_count_for_source,
-            "translation fanout forced to dry-run because mesh Doctor would block this source channel"
+            "translation fanout forced to test mode because mesh Doctor would block this source channel"
         );
     }
 
@@ -1562,7 +1562,7 @@ async fn process_onboarding_arrival(
                     "role_id": &rule.role_id,
                     "live_allowed": live_allowed,
                     "note": if dry_run {
-                        "autorole assignment queued as dry-run"
+                        "autorole assignment queued as test mode"
                     } else {
                         "autorole assignment queued for live Discord role grant"
                     },
@@ -1729,7 +1729,7 @@ async fn queue_onboarding_rule_delivery(
                     "live_allowed": delivery.live_allowed,
                 },
                 "note": if dry_run {
-                    "onboarding delivery queued as dry-run"
+                    "onboarding delivery queued as test mode"
                 } else {
                     "onboarding delivery queued for live webhook delivery"
                 },
@@ -1896,7 +1896,7 @@ async fn process_reaction_role(
                     "emoji_api": &emoji_api,
                     "live_requested": live_requested,
                     "note": if dry_run {
-                        "reaction role assignment queued as dry-run"
+                        "reaction role assignment queued as test mode"
                     } else {
                         "reaction role assignment queued for live Discord role mutation"
                     },
@@ -2042,7 +2042,7 @@ async fn execute_slash_command(
     match path_segments.as_slice() {
         ["tjarvis", "status"] => tjarvis_status(config, pool, &guild_id).await,
         ["tjarvis", "doctor"] => tjarvis_doctor(config, pool).await,
-        ["tjarvis", "dryrun"] => {
+        ["tjarvis", "testmode"] => {
             require_admin(config, command)?;
             set_runtime_write_mode(pool, &guild_id, &actor_user_id, WriteMode::DryRun).await
         }
@@ -2122,9 +2122,13 @@ async fn tjarvis_status(config: &AppConfig, pool: &PgPool, guild_id: &str) -> Re
 
     Ok(CommandReply::ephemeral(format!(
         "TJARVIS V3 status\nDatabase: {database}\nEnv write mode: {}\nGuild requested write mode: {}\nEffective write mode: {}\nDiscord config: {}\nRequired intents: {}\nModules enabled: {enabled}/{}",
-        config.write_mode,
-        requested.unwrap_or_else(|| "dry_run".to_owned()),
-        effective,
+        write_mode_label(config.write_mode),
+        requested
+            .as_deref()
+            .and_then(|value| value.parse::<WriteMode>().ok())
+            .map(write_mode_label)
+            .unwrap_or("Test mode"),
+        write_mode_label(effective),
         if discord_plan.configured { "configured" } else { "missing config" },
         discord_plan.required_intents.join(", "),
         modules.len(),
@@ -2179,7 +2183,7 @@ async fn set_runtime_write_mode(
 
     Ok(CommandReply::ephemeral(format!(
         "Guild requested write mode is now `{}`.",
-        mode
+        write_mode_label(mode)
     )))
 }
 
@@ -2189,12 +2193,6 @@ async fn request_live_mode(
     guild_id: &str,
     actor_user_id: &str,
 ) -> Result<CommandReply> {
-    if !config.write_mode.allows_live_writes() {
-        return Ok(CommandReply::ephemeral(
-            "Live mode blocked: TJARVIS_WRITE_MODE is dry_run. Set the V3 env to live and restart after Doctor is clear.",
-        ));
-    }
-
     let report = tjarvis_doctor::run_initial(config, pool).await;
     if report.overall == tjarvis_core::Readiness::Blocked {
         return Ok(CommandReply::ephemeral(
@@ -2436,13 +2434,16 @@ async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<St
 }
 
 fn effective_write_mode(config: &AppConfig, requested: Option<&str>) -> WriteMode {
-    if !config.write_mode.allows_live_writes() {
-        return WriteMode::DryRun;
-    }
-
     requested
         .and_then(|value| value.parse::<WriteMode>().ok())
-        .unwrap_or(WriteMode::DryRun)
+        .unwrap_or(config.write_mode)
+}
+
+fn write_mode_label(mode: WriteMode) -> &'static str {
+    match mode {
+        WriteMode::DryRun => "Test mode",
+        WriteMode::Live => "Live",
+    }
 }
 
 fn require_admin(config: &AppConfig, command: &CommandInteraction) -> Result<()> {

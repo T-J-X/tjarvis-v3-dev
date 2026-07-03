@@ -8,7 +8,7 @@ export const mockAdminOverview: AdminOverview = {
   nextAction: {
     label: "Prove the next live route",
     reason:
-      "Translation reaction mirrors are dry-run proven. Keep the server gated, then arm one controlled Discord output when Doctor is clear.",
+      "Translation reaction mirrors are test mode proven. Keep the server gated, then arm one controlled Discord output when Doctor is clear.",
     href: "/admin/translation",
     state: "warn",
     routeCode: "SAFE",
@@ -16,7 +16,7 @@ export const mockAdminOverview: AdminOverview = {
   safetySignals: [
     {
       label: "Posting mode",
-      value: "Dry-run only",
+      value: "Test mode only",
       detail: "Discord writes stay gated until a deliberate live smoke.",
       state: "ok",
     },
@@ -123,7 +123,7 @@ export const mockAdminOverview: AdminOverview = {
     {
       id: "tickets",
       label: "Run support tickets",
-      description: "Forms, intake, dry-run opens, and staff routes.",
+      description: "Forms, intake, test mode opens, and staff routes.",
       href: "/admin/tickets",
       code: "SUP",
       state: "ok",
@@ -153,7 +153,7 @@ export const mockAdminOverview: AdminOverview = {
       time: "2026-07-02 19:11",
       route: "TRN",
       actor: "worker",
-      summary: "Reaction mirror dry-run queued original and sibling translations.",
+      summary: "Reaction mirror test mode queued original and sibling translations.",
       state: "ok",
     },
     {
@@ -161,7 +161,7 @@ export const mockAdminOverview: AdminOverview = {
       time: "2026-07-02 18:46",
       route: "ROL",
       actor: "owner",
-      summary: "Role panel publish remained gated by global dry-run.",
+      summary: "Role panel publish remained gated by global test mode.",
       state: "warn",
     },
     {

@@ -40,7 +40,7 @@ function StudioEndpointCard({ endpoint }: { endpoint: StudioEndpoint }) {
     retry: false,
   });
 
-  const status = query.data ? endpointStatus(query.data) : query.isFetching ? "dry-run" : "watch";
+  const status = query.data ? endpointStatus(query.data) : query.isFetching ? "test-mode" : "watch";
   const count = query.data?.ok ? payloadCount(query.data.payload, endpoint.countKey) : undefined;
   const detail = endpointDetail(query.data, query.error);
   const countText = endpointCountText(query.data, query.error, query.isFetching, count);
@@ -122,6 +122,29 @@ function studioEndpoints(studioId: string, guildId: string): StudioEndpoint[] {
     ];
   }
 
+  if (studioId === "webhooks") {
+    return [
+      {
+        label: "Posting identities",
+        description: "Webhook aliases and stored avatar URLs.",
+        path: `webhooks?guild_id=${guild}`,
+        countKey: "webhooks",
+      },
+      {
+        label: "Delivery receipts",
+        description: "Alias send/check output recorded by Rust.",
+        path: `webhook-deliveries?guild_id=${guild}&limit=10`,
+        countKey: "deliveries",
+      },
+      {
+        label: "Discord channels",
+        description: "Synced channel permissions for webhook targeting.",
+        path: `discord/guilds/${guild}/channels`,
+        countKey: "channels",
+      },
+    ];
+  }
+
   if (studioId === "roles") {
     return [
       {
@@ -146,19 +169,49 @@ function studioEndpoints(studioId: string, guildId: string): StudioEndpoint[] {
     ];
   }
 
-  if (studioId === "tickets" || studioId === "welcome") {
+  if (studioId === "welcome") {
     return [
       {
-        label: studioId === "tickets" ? "Ticket categories" : "Welcome rules",
-        description: studioId === "tickets" ? "Support intake routes." : "Arrival message rules.",
-        path: studioId === "tickets" ? `tickets/categories?guild_id=${guild}` : `onboarding/welcome-rules?guild_id=${guild}`,
-        countKey: studioId === "tickets" ? "categories" : "rules",
+        label: "Welcome rules",
+        description: "Arrival message rules.",
+        path: `onboarding/welcome-rules?guild_id=${guild}`,
+        countKey: "rules",
       },
       {
-        label: studioId === "tickets" ? "Forms" : "Goodbye rules",
-        description: studioId === "tickets" ? "Form builder records." : "Departure message rules.",
-        path: studioId === "tickets" ? `forms?guild_id=${guild}` : `onboarding/goodbye-rules?guild_id=${guild}`,
-        countKey: studioId === "tickets" ? "forms" : "rules",
+        label: "Goodbye rules",
+        description: "Departure message rules.",
+        path: `onboarding/goodbye-rules?guild_id=${guild}`,
+        countKey: "rules",
+      },
+      {
+        label: "Autorole rules",
+        description: "Join-time role assignment rules.",
+        path: `onboarding/autorole-rules?guild_id=${guild}`,
+        countKey: "rules",
+      },
+      {
+        label: "Autorole assignments",
+        description: "Test mode and queued role assignment proof.",
+        path: `onboarding/autorole-assignments?guild_id=${guild}&limit=10`,
+        countKey: "assignments",
+      },
+      ...shared,
+    ];
+  }
+
+  if (studioId === "tickets") {
+    return [
+      {
+        label: "Ticket categories",
+        description: "Support intake routes.",
+        path: `tickets/categories?guild_id=${guild}`,
+        countKey: "categories",
+      },
+      {
+        label: "Forms",
+        description: "Form builder records.",
+        path: `forms?guild_id=${guild}`,
+        countKey: "forms",
       },
       ...shared,
     ];
@@ -177,6 +230,24 @@ function studioEndpoints(studioId: string, guildId: string): StudioEndpoint[] {
         description: "Entries, draws, and winners.",
         path: `giveaways?guild_id=${guild}`,
         countKey: "giveaways",
+      },
+      ...shared,
+    ];
+  }
+
+  if (studioId === "commands") {
+    return [
+      {
+        label: "Custom commands",
+        description: "Owner-authored command responses.",
+        path: `commands/custom?guild_id=${guild}`,
+        countKey: "commands",
+      },
+      {
+        label: "Aliases",
+        description: "Short aliases mapped to command targets.",
+        path: `commands/aliases?guild_id=${guild}`,
+        countKey: "aliases",
       },
       ...shared,
     ];
@@ -338,4 +409,3 @@ function payloadCount(payload: unknown, preferredKey?: string): number | undefin
 
   return undefined;
 }
-
