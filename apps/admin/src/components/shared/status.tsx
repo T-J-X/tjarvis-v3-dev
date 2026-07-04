@@ -35,7 +35,7 @@ export function StatusBadge({
   return (
     <Badge
       variant="outline"
-      className={cn("status-pill", statusClass(state), className)}
+      className={cn("status-badge", statusClass(state), className)}
       {...props}
     >
       {children}
