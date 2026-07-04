@@ -222,6 +222,11 @@ export function TranslationMeshWorkbench({
 
   function report<T>(title: string, result: ApiResult<T>, successDetail: (payload: T | null) => string) {
     setNotice(noticeFromResult(title, result, successDetail));
+    if (result.ok) {
+      ToastBridge.success(title, { description: successDetail(result.payload) });
+    } else {
+      ToastBridge.error(title, { description: result.error ?? "Action failed" });
+    }
   }
 
   function resetGroupEditor() {
