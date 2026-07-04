@@ -64,11 +64,12 @@ export function ControlMapShell({
   const pathname = usePathname();
   const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
   const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
-  const { data = mockAdminOverview, isError: overviewError, isFetching } = useQuery({
+  const { data, isFetching } = useQuery({
     queryKey: ["admin-overview", mockAdminOverview.guildId],
     queryFn: () => getAdminOverview(mockAdminOverview.guildId),
-    initialData: mockAdminOverview,
   });
+  const health = useApiHealth();
+
   const { data: adminSession = signedOutAdminSession, isFetching: sessionFetching } = useQuery({
     queryKey: ["admin-session"],
     queryFn: getAdminSession,
