@@ -115,15 +115,16 @@ const sidebarSections: Array<{ label: string; items: SidebarItem[] }> = [
     ],
   },
   {
-    label: "Operate",
+    label: "OPERATE",
     items: [
       { label: "Run Doctor", hint: "Checks", href: "/admin/doctor", icon: MonitorCheckIcon, routes: ["doctor"] },
-      { label: "Proof Queue", hint: "Receipts", href: "/admin/logs", icon: ActivityIcon, routes: ["logs"] },
+      { label: "Proof Queue", hint: "Receipts", href: "/admin/proof-queue", icon: ListChecksIcon, routes: ["proof-queue"] },
       { label: "Logs", hint: "Activity", href: "/admin/logs", icon: LogsIcon, routes: ["logs"] },
+      { label: "Analytics", hint: "Metrics", href: "/admin/analytics", icon: ActivityIcon, routes: ["analytics"] },
     ],
   },
   {
-    label: "Admin",
+    label: "ADMIN",
     items: [
       { label: "Servers", hint: "Guilds", href: "/admin/guilds", icon: UsersRoundIcon, routes: ["guilds"] },
       { label: "Members", hint: "Roles", href: "/admin/role-panels", icon: UserRoundCogIcon, routes: ["roles", "role-panels"] },
