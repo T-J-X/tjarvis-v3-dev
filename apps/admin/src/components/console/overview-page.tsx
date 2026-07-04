@@ -6,7 +6,7 @@ import type { ActivityEvent, AdminOverview } from "@/lib/admin-types";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { missionStudios, modules, moduleHubIds, proofQueue, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
+import { moduleHubIds, proofQueue, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
 import { findModule, findStudioById, findStudioForRoute, launchProgress, normalizeRoute, studioWorkspaceHref } from "@/components/data/route-helpers";
 import { FlowTabsShowcase } from "@/components/console/flow-panel";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
