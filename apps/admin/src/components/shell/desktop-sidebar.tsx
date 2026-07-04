@@ -104,7 +104,7 @@ type SidebarItem = {
 
 const sidebarSections: Array<{ label: string; items: SidebarItem[] }> = [
   {
-    label: "Workflow",
+    label: "WORKFLOW",
     items: [
       { label: "Launch Guide", hint: "Setup", href: "/admin/guide", icon: ShieldCheckIcon, routes: ["guide"] },
       { label: "Modules", hint: "Choose flow", href: "/admin/modules", icon: ListChecksIcon, routes: ["modules"] },
