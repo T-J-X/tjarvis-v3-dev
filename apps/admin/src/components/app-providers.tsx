@@ -22,10 +22,12 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delayDuration={250}>
-        {children}
-        <Toaster position="top-center" duration={3200} />
-      </TooltipProvider>
+      <ApiHealthProvider>
+        <TooltipProvider delayDuration={250}>
+          {children}
+          <Toaster position="top-center" duration={3200} />
+        </TooltipProvider>
+      </ApiHealthProvider>
     </QueryClientProvider>
   );
 }
