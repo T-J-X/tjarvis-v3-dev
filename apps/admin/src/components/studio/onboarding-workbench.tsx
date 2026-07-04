@@ -14,6 +14,7 @@ import {
   UserPlusIcon,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ToastBridge } from "@/components/shared/toast-bridge";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
