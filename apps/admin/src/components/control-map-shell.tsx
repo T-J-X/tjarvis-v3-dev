@@ -14,6 +14,7 @@ import {
 import { Footer } from "@/components/shared/footer";
 import { PageRenderBoundary } from "@/components/shared/page-render-boundary";
 import { DesktopSidebar } from "@/components/shell/desktop-sidebar";
+import { useApiHealth } from "@/components/shared/api-health-provider";
 import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
 import { PageHeader } from "@/components/shell/page-header";
 import { AccessSettingsPage } from "@/components/settings/access-settings-page";
