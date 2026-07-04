@@ -15,22 +15,26 @@ import { OverviewHero, RightStatusRail, WorkflowCard, type MetricTileItem, type 
 import { cn } from "@/lib/utils";
 import styles from "./overview-page.module.css";
 
+import { useApiHealth } from "@/components/shared/api-health-provider";
+
 export function OverviewPage({ overview }: { overview: AdminOverview }) {
+  const health = useApiHealth();
   const heroMetrics = overviewMetrics(overview);
-  const railItems = overviewRailItems(overview);
-  const modeState = overview.writeMode === "live" ? "ready" : "test-mode";
+  const railItems = overviewRailItems(overview, health);
+  
+  const systemReady = health.status === "healthy" && overview.safetySignals.every(s => s.state === "ok");
 
   return (
     <div className={styles.workspace}>
       <OverviewHero
-        title={overview.writeMode === "live" ? "TJARVIS is live guarded." : "TJARVIS is protecting Discord."}
+        title={systemReady ? "TJARVIS is ready." : "TJARVIS needs attention."}
         summary={
-          overview.apiMode === "rust"
-            ? "Live status is coming from the Rust API. Pick the next workflow, send a test, then set live only when proof is clean."
-            : "The console is using fallback data while the Rust API is unavailable. You can still review workflows and the next safe action."
+          systemReady
+            ? "All systems are online and workflows are healthy."
+            : "Some workflows are blocked, degraded, or waiting for proof."
         }
         modeLabel={overview.writeMode === "live" ? "Live Discord" : "Test mode"}
-        modeState={modeState}
+        modeState={overview.writeMode === "live" ? "ready" : "test-mode"}
         score={launchProgress()}
         metrics={heroMetrics}
         primaryAction={{ label: "Events Studio", href: "/admin/events/studio" }}
