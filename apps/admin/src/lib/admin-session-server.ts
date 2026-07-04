@@ -8,7 +8,7 @@ import {
   type AdminSession,
 } from "@/lib/admin-auth";
 import { mockAdminOverview } from "@/lib/mock-admin-data";
-import { rustApiBaseUrl } from "@/lib/rust-proxy";
+import { rustApiBaseCandidates } from "@/lib/rust-proxy";
 
 export type AdminSearchParams = Record<string, string | string[] | undefined>;
 
@@ -35,10 +35,10 @@ export async function getServerAdminSession(): Promise<AdminSession> {
   const cookie = incomingHeaders.get("cookie");
   const forwardedHost = incomingHeaders.get("x-forwarded-host") ?? incomingHeaders.get("host");
   const forwardedProto = incomingHeaders.get("x-forwarded-proto");
-  const target = new URL("admin/session", rustApiBaseUrl());
   const requestHeaders = new Headers({
     accept: "application/json",
   });
+  const candidates = rustApiBaseCandidates();
 
   if (cookie) {
     requestHeaders.set("cookie", cookie);
@@ -50,20 +50,33 @@ export async function getServerAdminSession(): Promise<AdminSession> {
     requestHeaders.set("x-forwarded-proto", forwardedProto);
   }
 
-  try {
-    const response = await fetch(target, {
-      cache: "no-store",
-      headers: requestHeaders,
-    });
+  for (const base of candidates) {
+    try {
+      const target = new URL("admin/session", base);
+      const response = await fetch(target, {
+        cache: "no-store",
+        headers: requestHeaders,
+      });
 
-    if (!response.ok) {
-      return signedOutAdminSession;
+      if (!response.ok) {
+        if (
+          response.status === 404 ||
+          response.status === 405 ||
+          response.status === 500 ||
+          response.status >= 502
+        ) {
+          continue;
+        }
+        return signedOutAdminSession;
+      }
+
+      return (await response.json()) as AdminSession;
+    } catch {
+      continue;
     }
-
-    return (await response.json()) as AdminSession;
-  } catch {
-    return signedOutAdminSession;
   }
+
+  return signedOutAdminSession;
 }
 
 export async function requireServerAdminSession(returnTo: string) {

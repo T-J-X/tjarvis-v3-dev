@@ -195,6 +195,14 @@
     background: var(--canvas);
   }
 
+  /* Fix CSS Grid and Flex overflow */
+  .flex > *,
+  .grid > *,
+  [class*="flex"] > *,
+  [class*="grid"] > * {
+    min-width: 0;
+  }
+
   body {
     position: relative;
     isolation: isolate;

@@ -57,7 +57,6 @@ export function PageHeader({
   return (
     <header className={styles.header}>
       <div className={styles.titleBlock}>
-        <p className="context-label">{overview.guildName}</p>
         <h1>{title}</h1>
         <p>{description}</p>
       </div>

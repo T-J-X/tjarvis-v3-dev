@@ -348,6 +348,35 @@
   font-weight: var(--weight-heavy);
 }
 
+.devLoginDivider {
+  border-top: 1px solid oklch(1 0 0 / 10%);
+  margin: 0;
+}
+
+.devLoginForm {
+  display: grid;
+  gap: 10px;
+}
+
+.devLoginLabel {
+  font-size: 13px;
+  color: oklch(0.9 0 0);
+}
+
+.devLoginInput {
+  width: 100%;
+  border: 1px solid oklch(1 0 0 / 22%);
+  border-radius: 10px;
+  background: oklch(0.08 0.03 260 / 45%);
+  color: var(--text);
+  padding: 10px 12px;
+}
+
+.devLoginButton {
+  margin-top: 6px;
+  justify-self: start;
+}
+
 .notice {
   border-color: oklch(1 0 0 / 14%);
   background: oklch(1 0 0 / 4%);

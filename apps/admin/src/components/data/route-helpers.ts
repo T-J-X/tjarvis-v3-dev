@@ -125,6 +125,9 @@ export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
   if (routeKey === "guide") {
     return "Launch Guide";
   }
+  if (routeKey === "publishing") {
+    return "Publishing Bank";
+  }
   if (routeKey === "modules") {
     return "Task Flows";
   }
@@ -147,6 +150,9 @@ export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) 
   }
   if (routeKey === "guide") {
     return "A guided launch desk for setup, Doctor checks, module choices, previews, and safe publish proof.";
+  }
+  if (routeKey === "publishing") {
+    return "Banked studio mode snapshots for quick live/test switching and proof review.";
   }
   if (routeKey === "modules") {
     return "Four owner-led paths for setup, member experience, community tools, and review.";

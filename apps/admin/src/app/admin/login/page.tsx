@@ -40,6 +40,10 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
   const signedOut = isTruthySearchFlag(params.signed_out);
   const denied = firstSearchParam(params.error);
   const loginHref = discordLoginHref(guildId, returnTo);
+  const devLoginEnabled = Boolean(
+    process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME?.trim() &&
+      process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD?.trim(),
+  );
 
   return (
     <main className={styles.page}>
@@ -76,7 +80,11 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
           {denied ? (
             <Alert className={cn(styles.notice, styles.noticeWarning)}>
               <LockKeyholeIcon />
-              <AlertDescription>Discord login did not complete. Try again when you are ready.</AlertDescription>
+              <AlertDescription>
+                {denied === "dev"
+                  ? "Developer credentials are invalid. Check your username and password and try again."
+                  : "Discord login did not complete. Try again when you are ready."}
+              </AlertDescription>
             </Alert>
           ) : null}
 
@@ -84,6 +92,51 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
             Authenticate with Discord to unlock protected controls. First use grants owner access; role rules can be
             adjusted later in the admin panel.
           </CardDescription>
+
+          {devLoginEnabled ? (
+            <>
+              <div className={styles.devLoginDivider} role="presentation" />
+              <form
+                className={styles.devLoginForm}
+                action="/admin/auth/dev/login"
+                method="post"
+                autoComplete="off"
+              >
+                <input type="hidden" name="guild_id" value={guildId} />
+                <input type="hidden" name="return_to" value={returnTo} />
+                <label className={styles.devLoginLabel} htmlFor="admin-dev-username">
+                  Dev username
+                </label>
+                <input
+                  id="admin-dev-username"
+                  name="dev_username"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Developer username"
+                  inputMode="text"
+                  required
+                  className={styles.devLoginInput}
+                  type="text"
+                />
+                <label className={styles.devLoginLabel} htmlFor="admin-dev-password">
+                  Dev password
+                </label>
+                <input
+                  id="admin-dev-password"
+                  name="dev_password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  placeholder="Developer password"
+                  required
+                  className={styles.devLoginInput}
+                  type="password"
+                />
+                <Button type="submit" size="lg" className={styles.devLoginButton}>
+                  Login with developer credentials
+                </Button>
+              </form>
+            </>
+          ) : null}
 
           <div className={styles.actions}>
             <Button asChild size="lg" radiant="discord">

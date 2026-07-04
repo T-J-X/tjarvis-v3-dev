@@ -1,0 +1,18 @@
+[Unit]
+Description=TJARVIS V3 Rust backend and Discord gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=terry
+Group=terry
+WorkingDirectory=/home/terry/tjarvis-v3-rust
+Environment=RUST_LOG=info,tower_http=info
+EnvironmentFile=/home/terry/tjarvis-v3-rust/.env
+ExecStart=/home/terry/tjarvis-v3-rust/target/debug/tjarvisd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

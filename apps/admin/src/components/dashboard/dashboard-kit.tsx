@@ -344,15 +344,23 @@ export function DiscordPreviewCard({
 }
 
 export function TranslationMeshMap({
+  title = "Translation Mesh",
   nodes,
   routes,
   activeRouteId,
+  totalPages = 1,
+  currentPage = 0,
+  onPageChange,
   onNodeSelect,
   onRouteSelect,
 }: {
+  title?: string;
   nodes: MeshNode[];
   routes: MeshRoute[];
   activeRouteId?: string | null;
+  totalPages?: number;
+  currentPage?: number;
+  onPageChange?: (page: number) => void;
   onNodeSelect?: (node: MeshNode) => void;
   onRouteSelect?: (route: MeshRoute) => void;
 }) {
@@ -362,12 +370,33 @@ export function TranslationMeshMap({
     <section className={styles.meshMap} aria-label="Translation mesh route map">
       <div className={styles.panelHead}>
         <div>
-          <h3>Translation Mesh</h3>
+          <h3>{title}</h3>
           <p>Saved channels and routes from TJARVIS, shown as the owner will reason about them.</p>
         </div>
-        <StatusPill state={routes.some((route) => route.state === "live") ? "ready" : "needs-proof"}>
-          {routes.length} route{routes.length === 1 ? "" : "s"}
-        </StatusPill>
+        <div className="flex items-center gap-4">
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1 text-sm bg-muted/50 rounded-lg p-1">
+              <button 
+                type="button" 
+                className="hover:bg-background rounded p-1"
+                onClick={() => onPageChange?.(currentPage > 0 ? currentPage - 1 : totalPages - 1)}
+              >
+                &larr;
+              </button>
+              <span className="px-2">{currentPage + 1} / {totalPages}</span>
+              <button 
+                type="button" 
+                className="hover:bg-background rounded p-1"
+                onClick={() => onPageChange?.((currentPage + 1) % totalPages)}
+              >
+                &rarr;
+              </button>
+            </div>
+          )}
+          <StatusPill state={routes.some((route) => route.state === "live") ? "ready" : "needs-proof"}>
+            {routes.length} route{routes.length === 1 ? "" : "s"}
+          </StatusPill>
+        </div>
       </div>
       <div className={styles.meshCanvas}>
         <svg className={styles.meshSvg} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">

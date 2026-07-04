@@ -24,6 +24,9 @@ import { PlanningModulePage } from "@/components/modules/planning-module-page";
 import { StudioPage } from "@/components/studio/studio-page";
 import { GuidePage } from "@/components/console/guide-page";
 import { OverviewPage } from "@/components/console/overview-page";
+import { PublishingPage } from "@/components/console/publishing-page";
+import { LogsPage } from "@/components/console/logs-page";
+import { AnalyticsPage } from "@/components/console/analytics-page";
 import styles from "@/components/control-map-shell.module.css";
 
 import type { ModuleItem } from "@/components/data/modules-data";
@@ -141,6 +144,15 @@ function renderPage(
   }
   if (routeKey === "guide") {
     return <GuidePage overview={overview} />;
+  }
+  if (routeKey === "publishing") {
+    return <PublishingPage overview={overview} />;
+  }
+  if (routeKey === "logs") {
+    return <LogsPage overview={overview} />;
+  }
+  if (routeKey === "analytics") {
+    return <AnalyticsPage overview={overview} />;
   }
   if (routeKey === "modules") {
     return <MissionStudiosPage overview={overview} />;

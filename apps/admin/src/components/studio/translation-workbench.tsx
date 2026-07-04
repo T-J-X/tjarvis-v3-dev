@@ -192,6 +192,7 @@ export function TranslationMeshWorkbench({
   const [groupRows, setGroupRows] = useState<MeshChannelDraft[]>(() => defaultMeshDraftRows());
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [activeMeshRouteId, setActiveMeshRouteId] = useState<string | null>(null);
+  const [activeMeshPageIndex, setActiveMeshPageIndex] = useState(0);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   const routeSourceChannelId = safeChannelId(sourceChannelId, mesh.channelOptions, 0);
@@ -567,16 +568,22 @@ export function TranslationMeshWorkbench({
           </div>
 
           <div style={{ display: "grid" }}>
-            <TranslationMeshMap
-              nodes={meshMap.nodes}
-              routes={meshMap.routes}
-              activeRouteId={activeMeshRouteId}
-              onNodeSelect={(node) => {
-                setSourceChannelId(node.id);
-                setSourceLanguage(node.language);
-              }}
-              onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
-            />
+                {meshMap.length > 0 && (
+                  <TranslationMeshMap
+                    title={meshMap[activeMeshPageIndex % meshMap.length]?.title ?? "Translation Mesh"}
+                    nodes={meshMap[activeMeshPageIndex % meshMap.length]?.nodes ?? []}
+                    routes={meshMap[activeMeshPageIndex % meshMap.length]?.routes ?? []}
+                    activeRouteId={activeMeshRouteId}
+                    totalPages={meshMap.length}
+                    currentPage={activeMeshPageIndex % meshMap.length}
+                    onPageChange={setActiveMeshPageIndex}
+                    onNodeSelect={(node) => {
+                      setSourceChannelId(node.id);
+                      setSourceLanguage(node.language);
+                    }}
+                    onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
+                  />
+                )}
           </div>
         </div>
 
@@ -954,35 +961,48 @@ function buildTranslationMeshMap(
   routes: TranslationRouteRecord[],
   draftRows: MeshChannelDraft[],
   channels: DiscordChannelRecord[]
-): { nodes: MeshNode[]; routes: MeshRoute[] } {
-  const nodeMap = new Map<string, { id: string; label: string; detail: string; language: string; state: MeshRouteState }>();
-  const mapRoutes: MeshRoute[] = [];
+): Array<{ id: string; title: string; nodes: MeshNode[]; routes: MeshRoute[] }> {
+  const meshes: Array<{ id: string; title: string; nodes: MeshNode[]; routes: MeshRoute[] }> = [];
 
-  for (const route of routes) {
-    addNode(nodeMap, {
-      id: route.source_channel_id,
-      label: channelNameForId(channels, route.source_channel_id),
-      detail: route.webhook_id ? "Webhook ready" : "Webhook proof needed",
-      language: route.source_language,
-      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
-    });
-    addNode(nodeMap, {
-      id: route.target_channel_id,
-      label: channelNameForId(channels, route.target_channel_id),
-      detail: route.webhook_id ? "Receives translated posts" : "Webhook proof needed",
-      language: route.target_language,
-      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
-    });
-    mapRoutes.push({
-      id: route.id,
-      from: route.source_channel_id,
-      to: route.target_channel_id,
-      label: `${languageLabel(route.source_language)} -> ${languageLabel(route.target_language)}`,
-      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+  // 1. Single routes (grouped into one "Point-to-Point Routes" mesh)
+  if (routes.length > 0) {
+    const nodeMap = new Map<string, DraftNode>();
+    const mapRoutes: MeshRoute[] = [];
+    for (const route of routes) {
+      addNode(nodeMap, {
+        id: route.source_channel_id,
+        label: channelNameForId(channels, route.source_channel_id),
+        detail: route.webhook_id ? "Webhook ready" : "Webhook proof needed",
+        language: route.source_language,
+        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+      });
+      addNode(nodeMap, {
+        id: route.target_channel_id,
+        label: channelNameForId(channels, route.target_channel_id),
+        detail: route.webhook_id ? "Receives translated posts" : "Webhook proof needed",
+        language: route.target_language,
+        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+      });
+      mapRoutes.push({
+        id: route.id,
+        from: route.source_channel_id,
+        to: route.target_channel_id,
+        label: `${languageLabel(route.source_language)} -> ${languageLabel(route.target_language)}`,
+        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+      });
+    }
+    meshes.push({
+      id: "point-to-point",
+      title: "Point-to-Point Routes",
+      nodes: positionNodes(Array.from(nodeMap.values())),
+      routes: mapRoutes,
     });
   }
 
+  // 2. Groups (each gets its own mesh page)
   for (const bundle of groups) {
+    const nodeMap = new Map<string, DraftNode>();
+    const mapRoutes: MeshRoute[] = [];
     for (const channel of bundle.channels) {
       addNode(nodeMap, {
         id: channel.channel_id,
@@ -1006,9 +1026,18 @@ function buildTranslationMeshMap(
         });
       }
     }
+    meshes.push({
+      id: `group-${bundle.group.id}`,
+      title: bundle.group.name,
+      nodes: positionNodes(Array.from(nodeMap.values())),
+      routes: mapRoutes,
+    });
   }
 
-  if (nodeMap.size === 0) {
+  // 3. Draft (if nothing else, or we just want to show the draft)
+  if (meshes.length === 0) {
+    const nodeMap = new Map<string, DraftNode>();
+    const mapRoutes: MeshRoute[] = [];
     for (const row of draftRows.filter((item) => item.channelId && item.language)) {
       addNode(nodeMap, {
         id: row.channelId,
@@ -1030,12 +1059,21 @@ function buildTranslationMeshMap(
         });
       }
     }
+    meshes.push({
+      id: "draft",
+      title: "Draft Mesh",
+      nodes: positionNodes(draftNodes),
+      routes: mapRoutes,
+    });
   }
 
-  const nodesArray = Array.from(nodeMap.values());
+  return meshes;
+}
+
+function positionNodes(nodesArray: DraftNode[]): MeshNode[] {
   const languages = Array.from(new Set(nodesArray.map((n) => n.language))).sort();
   
-  const positionedNodes = nodesArray.map((node) => {
+  return nodesArray.map((node) => {
     const langIndex = languages.indexOf(node.language);
     const langNodes = nodesArray.filter((n) => n.language === node.language);
     const nodeIndex = langNodes.findIndex((n) => n.id === node.id);
@@ -1043,22 +1081,18 @@ function buildTranslationMeshMap(
     const x = languages.length <= 1 ? 50 : 20 + (60 * langIndex) / (languages.length - 1);
     const y = langNodes.length <= 1 ? 50 : 20 + (60 * nodeIndex) / (langNodes.length - 1);
     
-    return {
-      ...node,
-      x,
-      y,
-    };
+    return { ...node, x, y };
   });
-
-  return { nodes: positionedNodes, routes: mapRoutes };
 }
 
+type DraftNode = Omit<MeshNode, "x" | "y">;
+
 function addNode(
-  nodeMap: Map<string, { id: string; label: string; detail: string; language: string; state: MeshRouteState }>,
-  node: { id: string; label: string; detail: string; language: string; state: MeshRouteState }
+  nodeMap: Map<string, DraftNode>,
+  node: DraftNode
 ) {
   const existing = nodeMap.get(node.id);
-  if (!existing || meshStateScore(node.state) > meshStateScore(existing.state)) {
+  if (!existing || meshStateScore(node.state ?? "test") > meshStateScore(existing.state ?? "test")) {
     nodeMap.set(node.id, node);
   }
 }

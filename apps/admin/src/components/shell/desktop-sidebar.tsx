@@ -117,6 +117,7 @@ const sidebarSections: Array<{ label: string; items: SidebarItem[] }> = [
   {
     label: "OPERATE",
     items: [
+      { label: "Publish Bank", hint: "Live state", href: "/admin/publishing", icon: ShieldCheckIcon, routes: ["publishing"] },
       { label: "Run Doctor", hint: "Checks", href: "/admin/doctor", icon: MonitorCheckIcon, routes: ["doctor"] },
       { label: "Proof Queue", hint: "Receipts", href: "/admin/proof-queue", icon: ListChecksIcon, routes: ["proof-queue"] },
       { label: "Logs", hint: "Activity", href: "/admin/logs", icon: LogsIcon, routes: ["logs"] },

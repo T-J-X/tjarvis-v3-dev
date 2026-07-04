@@ -16,6 +16,21 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
   const [motionLevel, setMotionLevel] = React.useState("subtle");
   const [landing, setLanding] = React.useState("console");
 
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      setDensity(localStorage.getItem("tjarvis-density") || "comfortable");
+      setMotionLevel(localStorage.getItem("tjarvis-motion") || "subtle");
+      setLanding(localStorage.getItem("tjarvis-landing") || "console");
+    }
+  }, []);
+
+  const saveSetting = (key: string, value: string, setter: (val: string) => void) => {
+    setter(value);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(key, value);
+    }
+  };
+
   return (
     <div className={styles.workspace}>
       <section className={styles.hero}>
@@ -59,7 +74,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             <ToggleGroup
               type="single"
               value={density}
-              onValueChange={(value) => value && setDensity(value)}
+              onValueChange={(value) => value && saveSetting("tjarvis-density", value, setDensity)}
               variant="outline"
               className={styles.toggle}
               aria-label="Console density"
@@ -81,7 +96,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             <ToggleGroup
               type="single"
               value={motionLevel}
-              onValueChange={(value) => value && setMotionLevel(value)}
+              onValueChange={(value) => value && saveSetting("tjarvis-motion", value, setMotionLevel)}
               variant="outline"
               className={styles.toggle}
               aria-label="Motion level"
@@ -103,7 +118,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             <ToggleGroup
               type="single"
               value={landing}
-              onValueChange={(value) => value && setLanding(value)}
+              onValueChange={(value) => value && saveSetting("tjarvis-landing", value, setLanding)}
               variant="outline"
               className={styles.toggle}
               aria-label="Default landing"

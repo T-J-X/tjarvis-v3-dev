@@ -225,6 +225,13 @@ struct AdminAuthCallbackQuery {
     error: Option<String>,
     error_description: Option<String>,
 }
+#[derive(Debug, Deserialize)]
+struct AdminDevLoginQuery {
+    username: Option<String>,
+    password: Option<String>,
+    guild_id: Option<String>,
+    return_to: Option<String>,
+}
 
 #[derive(Debug, Serialize)]
 struct AdminSessionResponse {
@@ -1397,6 +1404,7 @@ pub fn router(state: AppState) -> Router {
             "/admin/auth/discord/callback",
             get(admin_discord_auth_callback),
         )
+        .route("/admin/auth/dev/login", get(admin_dev_login))
         .route("/admin/auth/logout", get(admin_logout))
         .route("/health", get(health))
         .route("/ready", get(ready))
@@ -2164,6 +2172,111 @@ async fn admin_discord_auth_callback(
     append_set_cookie(
         &mut response,
         &clear_cookie(&state.config, &headers, ADMIN_OAUTH_STATE_COOKIE),
+    );
+    response
+}
+
+async fn admin_dev_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdminDevLoginQuery>,
+) -> axum::response::Response {
+    let dev_username = match std::env::var("TJARVIS_ADMIN_DEV_LOGIN_USERNAME")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => value,
+        None => {
+            return admin_login_error(
+                &state,
+                None,
+                "Developer login is not configured",
+            );
+        }
+    };
+
+    let dev_password = match std::env::var("TJARVIS_ADMIN_DEV_LOGIN_PASSWORD")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => value,
+        None => {
+            return admin_login_error(
+                &state,
+                None,
+                "Developer login is not configured",
+            );
+        }
+    };
+
+    let Some(username) = query.username.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
+        return admin_login_error(&state, None, "Developer login is missing username");
+    };
+    let Some(password) = query.password.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
+        return admin_login_error(&state, None, "Developer login is missing password");
+    };
+
+    if !constant_time_eq(username.as_bytes(), dev_username.as_bytes())
+        || !constant_time_eq(password.as_bytes(), dev_password.as_bytes())
+    {
+        return admin_login_error(&state, None, "Developer credentials are invalid");
+    }
+
+    let Some(secret) = admin_session_secret(&state).map(str::to_owned) else {
+        return admin_login_error(
+            &state,
+            None,
+            "TJARVIS_ADMIN_SESSION_SECRET is not configured",
+        );
+    };
+
+    let guild_id = query
+        .guild_id
+        .or_else(|| state.config.discord.dev_guild_id.clone())
+        .unwrap_or_default();
+    if !is_discord_snowflake(&guild_id) {
+        return admin_login_error(
+            &state,
+            Some(guild_id),
+            "Select a Discord guild before login",
+        );
+    }
+
+    let return_to = sanitize_return_to(query.return_to.as_deref());
+    let session = AdminSessionPayload {
+        guild_id,
+        user_id: format!("dev:{username}"),
+        username: username.to_owned(),
+        role_ids: vec![],
+        is_owner: true,
+        exp: (Utc::now() + ChronoDuration::seconds(state.config.admin_session_ttl_seconds as i64))
+            .timestamp(),
+    };
+
+    let session_token = match encode_signed_payload(&secret, &session) {
+        Ok(value) => value,
+        Err(error) => {
+            return admin_login_error(
+                &state,
+                None,
+                &format!("Admin session creation failed: {error}"),
+            )
+        }
+    };
+
+    let mut response = Redirect::to(&return_to).into_response();
+    append_set_cookie(
+        &mut response,
+        &build_cookie(
+            &state.config,
+            &headers,
+            ADMIN_SESSION_COOKIE,
+            &session_token,
+            state.config.admin_session_ttl_seconds,
+            true,
+        ),
     );
     response
 }
