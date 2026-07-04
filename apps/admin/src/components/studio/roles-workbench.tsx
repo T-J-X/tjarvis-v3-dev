@@ -245,6 +245,11 @@ export function RolesWorkbench({
       title: result.ok ? title : `${title} failed`,
       detail: result.ok ? successDetail(result.payload) : result.error ?? `Rust returned HTTP ${result.status}.`,
     });
+    if (result.ok) {
+      ToastBridge.success(title, { description: successDetail(result.payload) });
+    } else {
+      ToastBridge.error(title, { description: result.error ?? `Action failed (HTTP ${result.status})` });
+    }
   }
 
   function selectPanel(view: RolePanelView) {
