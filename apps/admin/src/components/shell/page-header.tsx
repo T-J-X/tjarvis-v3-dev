@@ -62,8 +62,11 @@ export function PageHeader({
         <p>{description}</p>
       </div>
       <div className={styles.actions}>
-        <StatusPill state={publishing.state} title={publishing.detail} aria-label={publishing.detail}>
-          {publishing.label}
+        <StatusPill state={apiUnavailable ? "failed" : "rust-data"} title={health.message ?? (apiUnavailable ? "API Unreachable" : "API Connected")}>
+          {apiUnavailable ? "Offline" : "Connected"}
+        </StatusPill>
+        <StatusPill state={mode === "live" ? "live" : "test"} title={publishing.detail}>
+          {mode === "live" ? "Live Mode" : "Test Mode"}
         </StatusPill>
         <OwnerMenu />
         {isFetching ? <span className={styles.syncState}>Refreshing</span> : null}
