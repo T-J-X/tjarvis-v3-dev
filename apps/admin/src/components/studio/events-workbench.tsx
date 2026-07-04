@@ -1,22 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
-  AlertTriangleIcon,
   CalendarClockIcon,
   EyeIcon,
   LockKeyholeIcon,
   PlusIcon,
-  PowerIcon,
-  PowerOffIcon,
   SendIcon,
-  Trash2Icon,
   UploadIcon,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -27,6 +25,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, type ReadinessState } from "@/components/shared/status";
+import {
+  DiscordPreviewCard,
+  GlassPanel,
+  LiveDiscordCard,
+  MetricTile,
+  ProofChecklist,
+  StudioStepper,
+  type ProofItem,
+  type StudioStep,
+} from "@/components/dashboard/dashboard-kit";
 
 import styles from "./studio-workbench.module.css";
 
@@ -38,7 +46,15 @@ type ApiResult<T> = {
 };
 
 type EventRecord = Record<string, unknown>;
-type EventSourceRecord = Record<string, unknoyou 
+type EventSourceRecord = EventRecord;
+type EventSeriesRecord = EventRecord;
+type EventReminderRecord = EventRecord;
+
+type EventsPayload = {
+  events?: EventRecord[];
+};
+
+type EventSourceKind = "manual" | "json" | "ics" | "discord_sync";
 
 type EventSourcesPayload = {
   sources?: EventSourceRecord[];
@@ -77,6 +93,12 @@ type ActionNotice = {
 };
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const eventSteps = [
+  { id: "source", label: "Source", detail: "Manual, JSON, or ICS" },
+  { id: "schedule", label: "Schedule", detail: "Time, cadence, channel" },
+  { id: "preview", label: "Preview", detail: "Discord message" },
+  { id: "publish", label: "Test / Publish", detail: "Proof before live" },
+] satisfies StudioStep[];
 
 export function EventsCalendarWorkbench({
   overview,
@@ -88,13 +110,25 @@ export function EventsCalendarWorkbench({
   const queryClient = useQueryClient();
   const calendar = useEventsCalendarData(overview.guildId);
   const canWrite = session.authenticated;
+  const [activeStep, setActiveStep] = useState("source");
   const [sourceName, setSourceName] = useState("Admin JSON event feed");
-  const [sourceKind, setSourceKind] = useState("json");
+  const [sourceKind, setSourceKind] = useState<EventSourceKind>("manual");
   const [sourceChannelId, setSourceChannelId] = useState("");
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [feedPayload, setFeedPayload] = useState(() => createSampleEventPayload());
   const [selectedEventId, setSelectedEventId] = useState("");
   const [announceChannelId, setAnnounceChannelId] = useState("");
+  const [draftTitle, setDraftTitle] = useState("Community night");
+  const [draftDescription, setDraftDescription] = useState("Join us in Discord for the next scheduled community event.");
+  const [draftStartDate, setDraftStartDate] = useState(() => dateInputValue(Date.now() + 24 * 60 * 60 * 1000));
+  const [draftStartTime, setDraftStartTime] = useState("19:00");
+  const [draftEndDate, setDraftEndDate] = useState(() => dateInputValue(Date.now() + 24 * 60 * 60 * 1000));
+  const [draftEndTime, setDraftEndTime] = useState("20:00");
+  const [draftTimezone, setDraftTimezone] = useState("Europe/London");
+  const [draftRecurrence, setDraftRecurrence] = useState("none");
+  const [draftReminder, setDraftReminder] = useState("30m");
+  const [draftMentionRole, setDraftMentionRole] = useState("");
+  const [postingIdentity, setPostingIdentity] = useState("TJARVIS Events");
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   const activeSourceId = selectedSourceId && hasRecordId(calendar.sources, selectedSourceId)
@@ -110,6 +144,27 @@ export function EventsCalendarWorkbench({
     ? calendar.events.find((event) => eventId(event) === activeEventId) ?? null
     : null;
   const effectiveAnnounceChannelId = announceChannelId.trim() || sourceChannelIdFromConfig(activeSource) || "";
+  const sourceKindForApi = sourceKind === "ics" ? "ics" : "json";
+  const eventPayload = sourceKind === "manual"
+    ? createManualEventPayload({
+        title: draftTitle,
+        description: draftDescription,
+        startDate: draftStartDate,
+        startTime: draftStartTime,
+        endDate: draftEndDate,
+        endTime: draftEndTime,
+        timezone: draftTimezone,
+      })
+    : feedPayload;
+  const previewEvent = activeEvent ?? manualPreviewEvent({
+    title: draftTitle,
+    description: draftDescription,
+    startDate: draftStartDate,
+    startTime: draftStartTime,
+    endDate: draftEndDate,
+    endTime: draftEndTime,
+    timezone: draftTimezone,
+  });
 
   async function refreshCalendar() {
     await Promise.all([
@@ -130,6 +185,21 @@ export function EventsCalendarWorkbench({
     });
   }
 
+  function updateSourceKind(value: EventSourceKind) {
+    setSourceKind(value);
+    if (value === "ics") {
+      setFeedPayload(createSampleIcsPayload());
+      setSourceName("Admin ICS event feed");
+    }
+    if (value === "json") {
+      setFeedPayload(createSampleEventPayload());
+      setSourceName("Admin JSON event feed");
+    }
+    if (value === "manual") {
+      setSourceName("Manual event draft");
+    }
+  }
+
   const createSource = useMutation({
     mutationFn: () =>
       requestEventsApi<EventSourceRecord>("events/sources", {
@@ -137,7 +207,7 @@ export function EventsCalendarWorkbench({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           guild_id: overview.guildId,
-          source_kind: sourceKind,
+          source_kind: sourceKindForApi,
           name: sourceName.trim(),
           config: sourceChannelId.trim() ? { announcement_channel_id: sourceChannelId.trim() } : {},
           ...actorPayload(),
@@ -203,7 +273,7 @@ export function EventsCalendarWorkbench({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          payload: feedPayload,
+          payload: eventPayload,
           ...actorPayload(),
         }),
       }),
@@ -222,7 +292,7 @@ export function EventsCalendarWorkbench({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          payload: feedPayload,
+          payload: eventPayload,
           ...actorPayload(),
         }),
       }),
@@ -266,181 +336,266 @@ export function EventsCalendarWorkbench({
     ingestFeed.isPending ||
     announceEvent.isPending;
 
+  const proofItems = [
+    {
+      label: "Owner session",
+      detail: canWrite ? "Signed owner session can create sources and queue tests." : "Sign in before write controls unlock.",
+      state: canWrite ? "ready" : "needs-proof",
+    },
+    {
+      label: "Event source",
+      detail: activeSource ? sourceLabel(activeSource) : "Create a JSON or ICS source before ingesting.",
+      state: activeSource ? "ready" : "needs-proof",
+    },
+    {
+      label: "Preview parsed",
+      detail: notice?.title === "Feed preview ready" ? notice.detail : "Send test to parse the current event payload.",
+      state: notice?.title === "Feed preview ready" ? "ready" : "test-mode",
+    },
+    {
+      label: "Live publish",
+      detail: overview.writeMode === "live" ? "Live Discord is armed, but queueing still requires an explicit click." : "Test mode is protecting Discord output.",
+      state: overview.writeMode === "live" ? "ready" : "test-mode",
+    },
+  ] satisfies ProofItem[];
+
   return (
-    <div className={cn(styles.workbench, styles.eventsWorkbench)} data-testid="events-workbench">
-      <section className={styles.livePanel}>
-        <div className={styles.panelHead}>
-          <div>
-            <p className="context-label">Live Rust Calendar</p>
-            <h3>Feed and event intake</h3>
+    <div className={styles.studioFlowLayout} data-testid="events-workbench">
+      <main className={styles.studioFlowMain}>
+        <StudioStepper steps={eventSteps} value={activeStep} onValueChange={setActiveStep} />
+
+        <GlassPanel
+          title="Events Studio"
+          description="Build one event path at a time: choose a source, shape the schedule, preview Discord, then test before publishing."
+          state={calendar.eventsState}
+        >
+          <div className={styles.statGrid}>
+            <MetricTile label="Sources" value={String(calendar.sources.length)} state={calendar.sourcesState} />
+            <MetricTile label="Events" value={String(calendar.events.length)} state={calendar.eventsState} />
+            <MetricTile label="Next event" value={calendar.nextEventLabel} state={calendar.eventsState} />
           </div>
-          <StatusPill state={calendar.sourcesState}>{calendar.sourcesLabel}</StatusPill>
-        </div>
+        </GlassPanel>
 
-        <div className={styles.statGrid}>
-          <EventsStat label="Sources" value={String(calendar.sources.length)} state={calendar.sourcesState} />
-          <EventsStat label="Events" value={String(calendar.events.length)} state={calendar.eventsState} />
-          <EventsStat label="Next event" value={calendar.nextEventLabel} state={calendar.eventsState} />
-        </div>
-
-        <FieldSet className={styles.sourceForm}>
-          <FieldLegend>Create source</FieldLegend>
-          <FieldDescription>
-            Sources are written to Rust and can ingest JSON or ICS event feeds for this guild.
-          </FieldDescription>
-          <FieldGroup className={styles.formGrid}>
-            <Field>
-              <FieldLabel htmlFor="event-source-name">Source name</FieldLabel>
-              <Input
-                id="event-source-name"
-                value={sourceName}
-                onChange={(event) => setSourceName(event.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Source kind</FieldLabel>
+        {activeStep === "source" ? (
+          <GlassPanel title="Event source" description="Pick how TJARVIS should receive event data. Manual drafts use the existing JSON feed path.">
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Source type</FieldLegend>
+              <FieldDescription>JSON and ICS are backed by the current Rust event source API.</FieldDescription>
               <ToggleGroup
                 type="single"
                 variant="outline"
+                className={styles.sourceKindToggle}
                 value={sourceKind}
                 onValueChange={(value) => {
-                  if (value) {
-                    setSourceKind(value);
+                  if (value === "manual" || value === "json" || value === "ics") {
+                    updateSourceKind(value);
                   }
                 }}
               >
-                <ToggleGroupItem value="json">JSON</ToggleGroupItem>
-                <ToggleGroupItem value="ics">ICS</ToggleGroupItem>
+                <ToggleGroupItem value="manual">Manual event</ToggleGroupItem>
+                <ToggleGroupItem value="json">JSON feed</ToggleGroupItem>
+                <ToggleGroupItem value="ics">ICS feed</ToggleGroupItem>
+                <ToggleGroupItem value="discord_sync" disabled>Discord sync</ToggleGroupItem>
               </ToggleGroup>
-            </Field>
-            <Field className={styles.fullSpan}>
-              <FieldLabel htmlFor="event-source-channel">Announcement channel</FieldLabel>
-              <Input
-                id="event-source-channel"
-                placeholder="Discord channel ID"
-                value={sourceChannelId}
-                onChange={(event) => setSourceChannelId(event.target.value)}
-              />
+            </FieldSet>
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Source record</FieldLegend>
               <FieldDescription>
-                Optional. When supplied, Rust validates automation/webhook readiness before creating the source.
+                Create or select a source before sending test parses or storing events.
               </FieldDescription>
-            </Field>
-          </FieldGroup>
-          <div className={styles.buttonRow}>
-            <Button type="button" disabled={!canWrite || busy || !sourceName.trim()} onClick={() => createSource.mutate()}>
-              <PlusIcon data-icon="inline-start" />
-              Create source
-            </Button>
-          </div>
-        </FieldSet>
-
-        {calendar.sources.length > 0 ? (
-          <Table className={styles.sourceTable}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Source</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {calendar.sources.map((source, index) => {
-                const id = stringField(source, "id") ?? `source-${index}`;
-                const enabled = booleanField(source, "enabled") !== false;
-                return (
-                  <TableRow data-state={id === activeSourceId ? "selected" : undefined} key={id}>
-                    <TableCell>
-                      <button className={styles.textPickButton} type="button" onClick={() => setSelectedSourceId(id)}>
+              <FieldGroup className={styles.formGrid}>
+                <Field>
+                  <FieldLabel htmlFor="event-source-name">Source name</FieldLabel>
+                  <Input id="event-source-name" value={sourceName} onChange={(event) => setSourceName(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-source-channel">Posting channel</FieldLabel>
+                  <Input
+                    id="event-source-channel"
+                    placeholder="Discord channel ID"
+                    value={sourceChannelId}
+                    onChange={(event) => setSourceChannelId(event.target.value)}
+                  />
+                  <FieldDescription>Optional. Rust validates webhook readiness when a channel is supplied.</FieldDescription>
+                </Field>
+              </FieldGroup>
+              <div className={styles.buttonRow}>
+                <Button type="button" disabled={!canWrite || busy || !sourceName.trim()} onClick={() => createSource.mutate()}>
+                  <PlusIcon data-icon="inline-start" />
+                  Create source
+                </Button>
+              </div>
+            </FieldSet>
+            {calendar.sources.length > 0 ? (
+              <div className={styles.sourcePickerList}>
+                {calendar.sources.map((source, index) => {
+                  const id = stringField(source, "id") ?? `source-${index}`;
+                  const enabled = booleanField(source, "enabled") !== false;
+                  return (
+                    <button
+                      className={cn(styles.sourcePicker, id === activeSourceId && styles.isSelected)}
+                      key={id}
+                      type="button"
+                      onClick={() => setSelectedSourceId(id)}
+                    >
+                      <span>
                         <strong>{stringField(source, "name") ?? "Unnamed source"}</strong>
                         <small>{sourceLabel(source)}</small>
-                      </button>
-                    </TableCell>
-                    <TableCell>{stringField(source, "source_kind") ?? "event source"}</TableCell>
-                    <TableCell>
+                      </span>
                       <StatusPill state={enabled ? "ready" : "watch"}>{enabled ? "Enabled" : "Paused"}</StatusPill>
-                    </TableCell>
-                    <TableCell>
-                      <div className={styles.actionButtons}>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!canWrite || busy}
-                          onClick={() => setSourceEnabled.mutate({ id, enabled: !enabled })}
-                        >
-                          {enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
-                          {enabled ? "Pause" : "Enable"}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          disabled={!canWrite || busy}
-                          onClick={() => deleteSource.mutate(id)}
-                        >
-                          <Trash2Icon data-icon="inline-start" />
-                          Delete
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </GlassPanel>
+        ) : null}
+
+        {activeStep === "schedule" ? (
+          <GlassPanel title="Schedule" description="Set the owner-facing details first. Advanced payload output stays tucked away.">
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Event details</FieldLegend>
+              <FieldGroup className={styles.formGrid}>
+                <Field className={styles.fullSpan}>
+                  <FieldLabel htmlFor="event-draft-title">Event title</FieldLabel>
+                  <Input id="event-draft-title" value={draftTitle} onChange={(event) => setDraftTitle(event.target.value)} />
+                </Field>
+                <Field className={styles.fullSpan}>
+                  <FieldLabel htmlFor="event-draft-description">Message body</FieldLabel>
+                  <Textarea id="event-draft-description" value={draftDescription} onChange={(event) => setDraftDescription(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-start-date">Start date</FieldLabel>
+                  <Input id="event-start-date" type="date" value={draftStartDate} onChange={(event) => setDraftStartDate(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-start-time">Start time</FieldLabel>
+                  <Input id="event-start-time" type="time" value={draftStartTime} onChange={(event) => setDraftStartTime(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-end-date">End date</FieldLabel>
+                  <Input id="event-end-date" type="date" value={draftEndDate} onChange={(event) => setDraftEndDate(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-end-time">End time</FieldLabel>
+                  <Input id="event-end-time" type="time" value={draftEndTime} onChange={(event) => setDraftEndTime(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-timezone">Timezone</FieldLabel>
+                  <Input id="event-timezone" value={draftTimezone} onChange={(event) => setDraftTimezone(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-reminder">Reminder timing</FieldLabel>
+                  <Input id="event-reminder" value={draftReminder} onChange={(event) => setDraftReminder(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel>Recurrence</FieldLabel>
+                  <ToggleGroup type="single" variant="outline" value={draftRecurrence} onValueChange={(value) => value && setDraftRecurrence(value)}>
+                    <ToggleGroupItem value="none">None</ToggleGroupItem>
+                    <ToggleGroupItem value="weekly">Weekly</ToggleGroupItem>
+                    <ToggleGroupItem value="biweekly">Biweekly</ToggleGroupItem>
+                  </ToggleGroup>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-mention-role">Mention role</FieldLabel>
+                  <Input id="event-mention-role" placeholder="@events or role ID" value={draftMentionRole} onChange={(event) => setDraftMentionRole(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-posting-identity">Posting identity</FieldLabel>
+                  <Input id="event-posting-identity" value={postingIdentity} onChange={(event) => setPostingIdentity(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-announcement-channel">Target channel</FieldLabel>
+                  <Input
+                    id="event-announcement-channel"
+                    placeholder={sourceChannelIdFromConfig(activeSource) ?? "Discord channel ID"}
+                    value={announceChannelId}
+                    onChange={(event) => setAnnounceChannelId(event.target.value)}
+                  />
+                </Field>
+              </FieldGroup>
+            </FieldSet>
+            <Accordion type="single" collapsible className={styles.advancedAccordion}>
+              <AccordionItem value="payload">
+                <AccordionTrigger>Advanced payload</AccordionTrigger>
+                <AccordionContent>
+                  <Textarea
+                    id="event-feed-payload"
+                    className={styles.payloadEditor}
+                    value={sourceKind === "manual" ? eventPayload : feedPayload}
+                    onChange={(event) => setFeedPayload(event.target.value)}
+                    readOnly={sourceKind === "manual"}
+                  />
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          </GlassPanel>
+        ) : null}
+
+        {activeStep === "preview" ? (
+          <GlassPanel title="Preview Discord message" description="The owner should understand the post before any queue or publish action.">
+            <DiscordPreviewCard
+              author={postingIdentity}
+              avatar="EV"
+              title={eventTitle(previewEvent)}
+              body={eventAnnouncementText(previewEvent)}
+              meta={[
+                effectiveAnnounceChannelId ? `#${effectiveAnnounceChannelId.slice(-6)}` : "Channel not selected",
+                draftMentionRole || "No role mention",
+                `${draftRecurrence === "none" ? "One time" : draftRecurrence} · reminder ${draftReminder}`,
+              ]}
+              state={overview.writeMode === "live" ? "ready" : "test-mode"}
+            />
+            <div className={styles.weekStrip}>
+              {weekdays.map((day, index) => {
+                const dayEvents = calendar.events.filter((event) => eventWeekday(event) === index);
+                return (
+                  <span className={dayEvents.length > 0 ? styles.hasEvent : undefined} key={day}>
+                    <b>{day}</b>
+                    <small>{dayEvents.length > 0 ? `${dayEvents.length} event(s)` : "Open"}</small>
+                  </span>
                 );
               })}
-            </TableBody>
-          </Table>
-        ) : (
-          <Empty className={styles.emptyState}>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <AlertTriangleIcon />
-              </EmptyMedia>
-              <EmptyTitle>No event sources yet</EmptyTitle>
-              <EmptyDescription>Create a source above, then preview or ingest a feed into Rust.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
+            </div>
+          </GlassPanel>
+        ) : null}
 
-        <FieldSet className={styles.actionConsole}>
-          <div className={styles.panelSubhead}>
-            <span>
-              <FieldLegend>Feed payload</FieldLegend>
-              <FieldDescription>
-                {activeSource ? sourceLabel(activeSource) : "Create a source before ingesting events."}
-              </FieldDescription>
-            </span>
-            <StatusPill state={canWrite ? "ready" : "needs-proof"}>{canWrite ? "Signed" : "Locked"}</StatusPill>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="event-feed-payload">Payload</FieldLabel>
-            <Textarea
-              id="event-feed-payload"
-              className={styles.payloadEditor}
-              value={feedPayload}
-              onChange={(event) => setFeedPayload(event.target.value)}
-            />
-            <FieldDescription>Preview parses only. Ingest stores events and instances in Rust.</FieldDescription>
-          </Field>
-          <div className={styles.buttonRow}>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!canWrite || busy || !activeSourceId || !feedPayload.trim()}
-              onClick={() => previewFeed.mutate()}
-            >
-              <EyeIcon data-icon="inline-start" />
-              Preview
-            </Button>
-            <Button
-              type="button"
-              disabled={!canWrite || busy || !activeSourceId || !feedPayload.trim()}
-              onClick={() => ingestFeed.mutate()}
-            >
-              <UploadIcon data-icon="inline-start" />
-              Ingest
-            </Button>
-          </div>
-        </FieldSet>
+        {activeStep === "publish" ? (
+          <GlassPanel title="Test / Publish" description="Send a test parse, store the event, then queue the announcement only when proof is clean.">
+            <ProofChecklist items={proofItems} />
+            <div className={styles.receiptActions}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!canWrite || busy || !activeSourceId || !eventPayload.trim()}
+                onClick={() => previewFeed.mutate()}
+              >
+                <EyeIcon data-icon="inline-start" />
+                Send test
+              </Button>
+              <Button
+                type="button"
+                disabled={!canWrite || busy || !activeSourceId || !eventPayload.trim()}
+                onClick={() => ingestFeed.mutate()}
+              >
+                <UploadIcon data-icon="inline-start" />
+                Queue event
+              </Button>
+              <Button
+                type="button"
+                disabled={!canWrite || busy || !activeEventId || !effectiveAnnounceChannelId}
+                onClick={() => announceEvent.mutate(activeEventId)}
+              >
+                <SendIcon data-icon="inline-start" />
+                Queue announcement
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/admin/doctor">Run Doctor</Link>
+              </Button>
+            </div>
+            <p className={styles.publishNote}>Set live remains controlled by the publishing toggle at the top of the studio. Nothing changes live mode from this builder.</p>
+          </GlassPanel>
+        ) : null}
 
         {notice ? (
           <Alert className={styles.resultAlert} variant={notice.state === "blocked" ? "destructive" : "default"}>
@@ -449,124 +604,95 @@ export function EventsCalendarWorkbench({
             <AlertDescription>{notice.detail}</AlertDescription>
           </Alert>
         ) : null}
-      </section>
 
-      <section className={styles.livePanel}>
-        <div className={styles.panelHead}>
-          <div>
-            <p className="context-label">Week View</p>
-            <h3>Scheduled events and webhooks</h3>
-          </div>
-          <StatusPill state={calendar.eventsState}>{calendar.eventsLabel}</StatusPill>
-        </div>
+        <GlassPanel title="Recent events" description="Stored event records and queue actions from the Rust event API." state={calendar.eventsState}>
+          {calendar.events.length > 0 ? (
+            <Table className={styles.eventTable}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead>When</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Webhook</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {calendar.events.slice(0, 8).map((event) => {
+                  const id = eventId(event) ?? eventTitle(event);
+                  return (
+                    <TableRow data-state={id === activeEventId ? "selected" : undefined} key={id}>
+                      <TableCell>
+                        <button className={styles.textPickButton} type="button" onClick={() => setSelectedEventId(id)}>
+                          <strong>{eventTitle(event)}</strong>
+                          <small>{stringField(event, "location") ?? "No location set"}</small>
+                        </button>
+                      </TableCell>
+                      <TableCell>{eventTimeLabel(event)}</TableCell>
+                      <TableCell>{stringField(event, "instance_status") ?? "scheduled"}</TableCell>
+                      <TableCell>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!canWrite || busy || !id || !effectiveAnnounceChannelId}
+                          onClick={() => {
+                            setSelectedEventId(id);
+                            announceEvent.mutate(id);
+                          }}
+                        >
+                          <SendIcon data-icon="inline-start" />
+                          Queue
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          ) : (
+            <Empty className={styles.emptyState}>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <CalendarClockIcon />
+                </EmptyMedia>
+                <EmptyTitle>No stored events yet</EmptyTitle>
+                <EmptyDescription>Create a source, send a test, then queue the event.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </GlassPanel>
+      </main>
 
-        <div className={styles.weekStrip}>
-          {weekdays.map((day, index) => {
-            const dayEvents = calendar.events.filter((event) => eventWeekday(event) === index);
-            return (
-              <span className={dayEvents.length > 0 ? styles.hasEvent : undefined} key={day}>
-                <b>{day}</b>
-                <small>{dayEvents.length > 0 ? `${dayEvents.length} event(s)` : "Open"}</small>
-              </span>
-            );
-          })}
-        </div>
-
-        <FieldSet className={styles.actionConsole}>
-          <div className={styles.panelSubhead}>
-            <span>
-              <FieldLegend>Event announcement</FieldLegend>
-              <FieldDescription>{activeEvent ? eventTitle(activeEvent) : "Ingest a feed before queueing announcements."}</FieldDescription>
-            </span>
-            <StatusPill state={canWrite ? "ready" : "needs-proof"}>{canWrite ? "Owner session" : "Login needed"}</StatusPill>
-          </div>
-          <Field>
-            <FieldLabel htmlFor="event-announcement-channel">Discord channel</FieldLabel>
-            <Input
-              id="event-announcement-channel"
-              placeholder={sourceChannelIdFromConfig(activeSource) ?? "Discord channel ID"}
-              value={announceChannelId}
-              onChange={(event) => setAnnounceChannelId(event.target.value)}
-            />
-            <FieldDescription>Rust decides dry-run versus live based on the channel and module write mode.</FieldDescription>
-          </Field>
-          <div className={styles.buttonRow}>
-            <Button
-              type="button"
-              disabled={!canWrite || busy || !activeEventId || !effectiveAnnounceChannelId}
-              onClick={() => announceEvent.mutate(activeEventId)}
-            >
-              <SendIcon data-icon="inline-start" />
-              Queue announcement
-            </Button>
-          </div>
-        </FieldSet>
-
-        {calendar.events.length > 0 ? (
-          <Table className={styles.eventTable}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Event</TableHead>
-                <TableHead>When</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Webhook</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {calendar.events.slice(0, 8).map((event) => {
-                const id = eventId(event) ?? eventTitle(event);
-                return (
-                  <TableRow data-state={id === activeEventId ? "selected" : undefined} key={id}>
-                    <TableCell>
-                      <button className={styles.textPickButton} type="button" onClick={() => setSelectedEventId(id)}>
-                        <strong>{eventTitle(event)}</strong>
-                        <small>{stringField(event, "location") ?? "No location set"}</small>
-                      </button>
-                    </TableCell>
-                    <TableCell>{eventTimeLabel(event)}</TableCell>
-                    <TableCell>{stringField(event, "instance_status") ?? "scheduled"}</TableCell>
-                    <TableCell>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!canWrite || busy || !id || !effectiveAnnounceChannelId}
-                        onClick={() => {
-                          setSelectedEventId(id);
-                          announceEvent.mutate(id);
-                        }}
-                      >
-                        <SendIcon data-icon="inline-start" />
-                        Queue
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        ) : (
-          <Empty className={styles.emptyState}>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <CalendarClockIcon />
-              </EmptyMedia>
-              <EmptyTitle>No stored events yet</EmptyTitle>
-              <EmptyDescription>Preview and ingest a feed payload to create real Rust event records.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
-
+      <aside className={styles.studioRail}>
+        <DiscordPreviewCard
+          author={postingIdentity}
+          avatar="EV"
+          title={eventTitle(previewEvent)}
+          body={eventAnnouncementText(previewEvent)}
+          meta={[effectiveAnnounceChannelId ? `Target ${effectiveAnnounceChannelId}` : "Pick target channel", draftReminder, draftMentionRole || "No mention"]}
+          state={overview.writeMode === "live" ? "ready" : "test-mode"}
+        />
+        <LiveDiscordCard
+          title="Live Discord"
+          detail={overview.writeMode === "live" ? "Live mode is armed for explicit queue actions." : "Test mode is active. Queue actions stay protected."}
+          state={overview.writeMode === "live" ? "ready" : "test-mode"}
+          indicators={[
+            { label: canWrite ? "Owner signed" : "Login needed", state: canWrite ? "ready" : "needs-proof" },
+            { label: calendar.sourcesLabel, state: calendar.sourcesState },
+            { label: calendar.eventsLabel, state: calendar.eventsState },
+          ]}
+        />
+        <GlassPanel title="Proof checklist" description="Only blocked or proof-needed states should pull owner attention.">
+          <ProofChecklist items={proofItems} />
+        </GlassPanel>
         {!canWrite ? (
           <Alert className={styles.resultAlert}>
             <LockKeyholeIcon />
             <AlertTitle>Discord login required</AlertTitle>
-            <AlertDescription>
-              Source writes, feed ingest, and webhook announcement jobs require the signed admin session.
-            </AlertDescription>
+            <AlertDescription>Source writes, feed ingest, and webhook jobs require a signed owner session.</AlertDescription>
           </Alert>
         ) : null}
-      </section>
+      </aside>
     </div>
   );
 }
@@ -692,16 +818,6 @@ export function EventsCalendarProof({
   );
 }
 
-function EventsStat({ label, value, state }: { label: string; value: string; state: ReadinessState }) {
-  return (
-    <span className={styles.statCell}>
-      <StatusIcon state={state} />
-      <b>{value}</b>
-      <small>{label}</small>
-    </span>
-  );
-}
-
 function useEventsCalendarData(guildId: string) {
   const guild = encodeURIComponent(guildId);
   const eventsQuery = useEventsQuery<EventsPayload>(`events?guild_id=${guild}&limit=10`);
@@ -794,7 +910,7 @@ async function requestEventsApi<T>(path: string, init: RequestInit): Promise<Api
 
 function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
   if (isFetching && !result) {
-    return "dry-run";
+    return "test-mode";
   }
   if (!result) {
     return "watch";
@@ -938,6 +1054,84 @@ function sourceChannelIdFromConfig(source: EventRecord | null | undefined) {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
+function dateInputValue(timestamp: number) {
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
+
+function createManualEventPayload({
+  title,
+  description,
+  startDate,
+  startTime,
+  endDate,
+  endTime,
+  timezone,
+}: {
+  title: string;
+  description: string;
+  startDate: string;
+  startTime: string;
+  endDate: string;
+  endTime: string;
+  timezone: string;
+}) {
+  return JSON.stringify(
+    {
+      events: [
+        {
+          external_id: "admin-manual-event",
+          title: title.trim() || "Manual event",
+          description: description.trim() || "Created from Events Studio.",
+          starts_at: dateTimeFromInputs(startDate, startTime),
+          ends_at: dateTimeFromInputs(endDate || startDate, endTime),
+          location: "Discord",
+          metadata: {
+            timezone,
+            source: "events-studio-manual",
+          },
+        },
+      ],
+    },
+    null,
+    2
+  );
+}
+
+function manualPreviewEvent({
+  title,
+  description,
+  startDate,
+  startTime,
+  endDate,
+  endTime,
+  timezone,
+}: {
+  title: string;
+  description: string;
+  startDate: string;
+  startTime: string;
+  endDate: string;
+  endTime: string;
+  timezone: string;
+}): EventRecord {
+  return {
+    title: title.trim() || "Manual event",
+    description: description.trim() || "Created from Events Studio.",
+    starts_at: dateTimeFromInputs(startDate, startTime),
+    ends_at: dateTimeFromInputs(endDate || startDate, endTime),
+    location: timezone,
+  };
+}
+
+function dateTimeFromInputs(date: string, time: string) {
+  const fallback = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  if (!date || !time) {
+    return fallback;
+  }
+  const parsed = new Date(`${date}T${time}:00`);
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed.toISOString();
+}
+
 function createSampleEventPayload() {
   const startsAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const endsAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
@@ -954,8 +1148,32 @@ function createSampleEventPayload() {
           url: "https://tjarvis-node.tailc69e48.ts.net/admin",
         },
       ],
-    },
+      },
     null,
     2
   );
+}
+
+function createSampleIcsPayload() {
+  const start = new Date(Date.now() + 60 * 60 * 1000);
+  const end = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//TJARVIS//Events Studio//EN",
+    "BEGIN:VEVENT",
+    "UID:admin-smoke-event@tjarvis",
+    `DTSTAMP:${icsDate(new Date())}`,
+    `DTSTART:${icsDate(start)}`,
+    `DTEND:${icsDate(end)}`,
+    "SUMMARY:Admin smoke test event",
+    "DESCRIPTION:Created from Events Studio to prove the Rust ICS ingest path.",
+    "LOCATION:Discord",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\n");
+}
+
+function icsDate(date: Date) {
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }

@@ -6,6 +6,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/home/terry/tjarvis-v3-rust/apps/admin
 Environment=PATH=/home/terry/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/home/terry/tjarvis-v3-rust/apps/admin/.env.local
 Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
 ExecStart=/home/terry/.local/bin/npm run start -- --hostname 127.0.0.1 --port 3090

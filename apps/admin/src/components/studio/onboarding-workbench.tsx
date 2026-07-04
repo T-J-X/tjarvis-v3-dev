@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import styles from "./studio-workbench.module.css";
 
@@ -396,6 +397,17 @@ export function OnboardingWorkbench({
           <OnboardingStat label="Goodbye" value={String(data.goodbyeRules.length)} state={data.goodbyeState} />
           <OnboardingStat label="Autoroles" value={String(data.autoroleRules.length)} state={data.autoroleState} />
         </div>
+
+        <StudioWorkflowStrip
+          label="Welcome workflow"
+          steps={[
+            { label: "Message", detail: ruleKind === "welcome" ? "Arrival copy" : "Departure copy", state: data.welcomeState },
+            { label: "Channel", detail: effectiveChannelId ? shortChannel(effectiveChannelId) : "Pick target", state: effectiveChannelId ? "ready" : "needs-proof" },
+            { label: "Role", detail: effectiveRoleId ? roleLabelById(data.roles, effectiveRoleId) : "Optional autorole", state: effectiveRoleId ? data.autoroleState : "watch" },
+            { label: "Test user", detail: testUsername || "Test member", state: testUserId.trim() ? "ready" : "needs-proof" },
+            { label: "Proof", detail: overview.writeMode === "live" ? "Confirm before live" : "Safe test mode", state: overview.writeMode === "live" ? "needs-proof" : "test-mode" },
+          ]}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activeRule ? "Edit rule" : "Create rule"}</FieldLegend>

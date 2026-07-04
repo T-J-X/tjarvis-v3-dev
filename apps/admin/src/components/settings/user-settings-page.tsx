@@ -20,10 +20,9 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
     <div className={styles.workspace}>
       <section className={styles.hero}>
         <div>
-          <h2>User settings</h2>
+          <h2>Owner settings</h2>
           <p>
-            Tune the owner console around how you work. These preferences are ready for the session layer when the
-            authenticated API is promoted.
+            Tune how the admin console feels while keeping Discord publishing and proof gates visible.
           </p>
         </div>
         <div className={styles.profileCard}>
@@ -37,6 +36,16 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
           <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
             {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
           </StatusPill>
+          <div className={styles.profileFacts}>
+            <span>
+              <b>Owner</b>
+              <small>TJX</small>
+            </span>
+            <span>
+              <b>Data</b>
+              <small>{overview.apiMode === "rust" ? "Rust API" : "Preview"}</small>
+            </span>
+          </div>
         </div>
       </section>
 
@@ -59,6 +68,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               <ToggleGroupItem value="comfortable">Comfortable</ToggleGroupItem>
               <ToggleGroupItem value="spacious">Spacious</ToggleGroupItem>
             </ToggleGroup>
+            <PreferencePreview kind="density" value={density} />
           </CardContent>
         </Card>
 
@@ -80,6 +90,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               <ToggleGroupItem value="subtle">Subtle</ToggleGroupItem>
               <ToggleGroupItem value="crisp">Crisp</ToggleGroupItem>
             </ToggleGroup>
+            <PreferencePreview kind="motion" value={motionLevel} />
           </CardContent>
         </Card>
 
@@ -101,6 +112,7 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
               <ToggleGroupItem value="modules">Modules</ToggleGroupItem>
               <ToggleGroupItem value="settings">Settings</ToggleGroupItem>
             </ToggleGroup>
+            <PreferencePreview kind="landing" value={landing} />
           </CardContent>
         </Card>
 
@@ -128,13 +140,33 @@ export function UserSettingsPage({ overview }: { overview: AdminOverview }) {
             </span>
           </CardContent>
           <CardFooter className="home-card-actions">
-            <Button disabled>Save preferences</Button>
+            <Button disabled>Previewing locally</Button>
             <Button asChild variant="outline">
               <Link href="/admin/settings">Open system settings</Link>
             </Button>
           </CardFooter>
         </Card>
       </section>
+    </div>
+  );
+}
+
+function PreferencePreview({ kind, value }: { kind: "density" | "motion" | "landing"; value: string }) {
+  const rows =
+    kind === "density"
+      ? ["Proof checklist", "Discord preview", "Recent receipts"]
+      : kind === "motion"
+        ? ["Route pulse", "Receipt appears", "Sidebar glow"]
+        : ["Overview", "Modules", "Settings"];
+
+  return (
+    <div className={styles.preferencePreview} data-kind={kind} data-value={value} aria-hidden="true">
+      <span />
+      <div>
+        {rows.map((row) => (
+          <i key={row}>{row}</i>
+        ))}
+      </div>
     </div>
   );
 }

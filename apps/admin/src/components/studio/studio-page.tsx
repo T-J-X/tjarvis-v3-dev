@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, ListChecksIcon, RadioTowerIcon } from "lucide-react";
+import { ArrowRightIcon, RadioTowerIcon } from "lucide-react";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,26 +47,32 @@ export function StudioPage({
         </nav>
 
         <PublishingModeControl overview={overview} session={session} />
-        <StudioGuidancePanel studio={studio} />
 
-        <Card className="studio-tab-card studio-builder-card">
-          <CardHeader>
+        <Card className="studio-builder-shell">
+          <CardHeader className="studio-builder-shell-header">
             <span className={cn("module-icon", statusClass(studio.status))}>
               <Icon />
             </span>
             <div>
               <CardTitle>{studio.title} Studio</CardTitle>
-              <CardDescription>{studio.tools.join(", ")}</CardDescription>
+              <CardDescription>{studio.summary}</CardDescription>
             </div>
             <CardAction>
               <StatusPill state={studio.status}>{statusLabel(studio.status)}</StatusPill>
             </CardAction>
           </CardHeader>
-          <CardContent>
-            <StudioServerPanel studio={studio} overview={overview} />
+          <CardContent className="studio-builder-shell-content">
             {renderStudioWorkbench(studio, overview, session)}
+            <Accordion type="single" collapsible className="studio-advanced-accordion">
+              <AccordionItem value="rust-endpoints">
+                <AccordionTrigger>Advanced Rust endpoints</AccordionTrigger>
+                <AccordionContent>
+                  <StudioServerPanel studio={studio} overview={overview} />
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
           </CardContent>
-          <CardFooter className="home-card-actions">
+          <CardFooter className="studio-builder-footer home-card-actions">
             <Button asChild variant="outline">
               <Link href={studio.href}>Back to overview</Link>
             </Button>
@@ -152,216 +159,6 @@ export function StudioPage({
   );
 }
 
-type StudioGuidance = {
-  title: string;
-  summary: string;
-  build: string[];
-  proof: string[];
-};
-
-const guidanceByStudioId: Record<string, StudioGuidance> = {
-  translation: {
-    title: "Build a mirrored mesh",
-    summary: "Assign one real Discord text channel to each language. A message in any row fans out to every other row.",
-    build: [
-      "Sync the guild channels and pick channels the bot can view, send to, and manage webhooks in.",
-      "Add one channel row per language, such as EN general, FR general-french, and DE general-german.",
-      "Save the mesh, run Doctor, then enable the group when provider health and webhooks are clean.",
-    ],
-    proof: [
-      "Post a normal Discord message in one language channel.",
-      "Confirm translated webhook messages appear in the other language channels.",
-      "React after linked translated messages exist, then check message-link and reaction receipts.",
-    ],
-  },
-  events: {
-    title: "Build an event post",
-    summary: "Create the calendar entry, Discord preview, posting identity, and reminder path before scheduling output.",
-    build: [
-      "Choose a manual event or feed source and set daily, weekly, biweekly, triweekly, or permanent cadence.",
-      "Pick the event channel and posting identity, then compose the Discord preview.",
-      "Set reminders for daily UTC summary or minutes-before-event delivery.",
-    ],
-    proof: [
-      "Check the three-week calendar window for the correct UTC Monday through Sunday dates.",
-      "Preview the Discord post with the selected alias and channel.",
-      "Queue one controlled reminder and verify Rust delivery receipts.",
-    ],
-  },
-  webhooks: {
-    title: "Build a posting identity",
-    summary: "Create reusable Discord webhook identities for events, translations, welcomes, and module announcements.",
-    build: [
-      "Pick the target text channel and alias name.",
-      "Add the avatar URL and generate or attach the Discord webhook.",
-      "Save the identity before selecting it in Event Studio or Translation Studio.",
-    ],
-    proof: [
-      "Send one signed test message through Rust.",
-      "Confirm username and avatar match the preview in Discord.",
-      "Check webhook health and delivery receipts before reuse.",
-    ],
-  },
-  welcome: {
-    title: "Build member entry flow",
-    summary: "Prepare arrival, goodbye, role checks, and previews before any real join or leave executor is trusted.",
-    build: [
-      "Pick the welcome and goodbye channels.",
-      "Write arrival and departure copy with member placeholders.",
-      "Attach role guards or starter roles only after hierarchy checks are clean.",
-    ],
-    proof: [
-      "Preview both messages with a real-looking member sample.",
-      "Confirm the bot has channel and role permissions.",
-      "Run one controlled join or leave proof before publishing.",
-    ],
-  },
-  polls: {
-    title: "Build a lifecycle post",
-    summary: "Draft the question or giveaway, define close behavior, and keep audit output visible.",
-    build: [
-      "Draft the prompt, choices, entry rules, and close time.",
-      "Choose the publish channel and posting identity.",
-      "Set draw, close, reroll, or results behavior.",
-    ],
-    proof: [
-      "Preview the full Discord card.",
-      "Run the renderer and lifecycle checks.",
-      "Verify close or draw receipts before live community use.",
-    ],
-  },
-  commands: {
-    title: "Build a command response",
-    summary: "Create custom command copy, aliases, and cooldowns with renderer proof before arming the command.",
-    build: [
-      "Write the response body and choose whether it is public or ephemeral.",
-      "Add aliases and cooldown rules.",
-      "Save the command and run the renderer check.",
-    ],
-    proof: [
-      "Confirm the rendered response matches the preview.",
-      "Check alias collisions and cooldown state.",
-      "Run one controlled command invocation in Discord.",
-    ],
-  },
-  tickets: {
-    title: "Build a ticket intake",
-    summary: "Design the support panel, form questions, staff routing, close state, and transcript behavior together.",
-    build: [
-      "Create the ticket category and panel copy.",
-      "Add form fields and staff routing targets.",
-      "Define claim, close, archive, and transcript settings.",
-    ],
-    proof: [
-      "Preview the public panel and private staff handoff.",
-      "Open, claim, close, and archive one controlled ticket.",
-      "Confirm transcript and audit receipts are visible.",
-    ],
-  },
-  roles: {
-    title: "Build a role panel",
-    summary: "Publish self-serve role menus only after hierarchy, reaction, and repair checks are clean.",
-    build: [
-      "Choose the panel channel and role options.",
-      "Bind labels, descriptions, and reaction or button behavior.",
-      "Check role hierarchy before allowing mutations.",
-    ],
-    proof: [
-      "Preview the panel exactly as Discord will show it.",
-      "Test assignment and removal with a non-owner member.",
-      "Confirm repair and receipt rows update after interaction.",
-    ],
-  },
-  safety: {
-    title: "Build a safety rule",
-    summary: "Simulate detection, escalation, audit logging, and permission limits before any real moderation action.",
-    build: [
-      "Choose the rule trigger and matching scope.",
-      "Set escalation, logging, and staff notification behavior.",
-      "Check role hierarchy and rate-limit guardrails.",
-    ],
-    proof: [
-      "Run the simulator against known clean and blocked messages.",
-      "Confirm the audit case is recorded.",
-      "Prove one narrow action only after Doctor passes.",
-    ],
-  },
-  readiness: {
-    title: "Build server readiness",
-    summary: "Keep guild, channel, role, webhook, and Doctor state fresh before any studio publishes.",
-    build: [
-      "Sync guild context and verify cached channels, roles, and webhooks.",
-      "Review permissions for every target channel.",
-      "Run Doctor after Discord-side changes.",
-    ],
-    proof: [
-      "Confirm channel cache timestamps are current.",
-      "Resolve blocked permissions before enabling builders.",
-      "Keep raw ids copyable but secondary to readable names.",
-    ],
-  },
-  ops: {
-    title: "Build operating controls",
-    summary: "Use this workspace for access, privacy, backups, posting identities, logs, and quieter system checks.",
-    build: [
-      "Confirm owner access and session state.",
-      "Review webhook registry, backups, retention, and audit logs.",
-      "Keep later community modules scoped until their executors are proven.",
-    ],
-    proof: [
-      "Check backup and log freshness.",
-      "Verify sensitive controls require a signed owner session.",
-      "Run Doctor after changing credentials or webhook settings.",
-    ],
-  },
-};
-
-function StudioGuidancePanel({ studio }: { studio: MissionStudio }) {
-  const guidance = guidanceByStudioId[studio.id] ?? {
-    title: `Build ${studio.title}`,
-    summary: studio.summary,
-    build: studio.stages,
-    proof: [studio.proof],
-  };
-
-  return (
-    <Card className="studio-guidance-card">
-      <CardHeader>
-        <span className={cn("module-icon", statusClass(studio.status))}>
-          <ListChecksIcon />
-        </span>
-        <div>
-          <CardTitle>{guidance.title}</CardTitle>
-          <CardDescription>{guidance.summary}</CardDescription>
-        </div>
-        <CardAction>
-          <StatusPill state={studio.status}>{statusLabel(studio.status)}</StatusPill>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <div className="studio-guidance-grid">
-          <section>
-            <strong>Build order</strong>
-            <ol>
-              {guidance.build.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ol>
-          </section>
-          <section>
-            <strong>Proof checklist</strong>
-            <ol>
-              {guidance.proof.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ol>
-          </section>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 type AdminWriteModeResponse = {
   guildId: string;
   writeMode: "dry_run" | "live";
@@ -417,7 +214,7 @@ function PublishingModeControl({ overview, session }: { overview: AdminOverview;
       : "Discord publishing is protected; Studio actions are saved or previewed without live Discord output.";
 
   return (
-    <Card className="studio-command-card">
+    <Card className="studio-publish-bar" size="sm">
       <CardHeader>
         <span className={cn("module-icon", `state-${publishingState}`)}>
           <RadioTowerIcon />
@@ -434,8 +231,10 @@ function PublishingModeControl({ overview, session }: { overview: AdminOverview;
       </CardHeader>
       <CardContent>
         <ToggleGroup
+          className="studio-publish-toggle"
           type="single"
           variant="outline"
+          size="sm"
           value={mode}
           onValueChange={(value) => {
             if (value === "dry_run" || value === "live") {
@@ -448,6 +247,7 @@ function PublishingModeControl({ overview, session }: { overview: AdminOverview;
           <ToggleGroupItem value="dry_run">Test mode</ToggleGroupItem>
           <ToggleGroupItem value="live">Live Discord</ToggleGroupItem>
         </ToggleGroup>
+        <p className="studio-publish-detail">{publishingDetail}</p>
         {result && !result.ok ? (
           <Alert variant="destructive">
             <AlertTitle>Publishing mode was not changed</AlertTitle>

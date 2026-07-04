@@ -1,4 +1,20 @@
-const DEFAULT_RUST_BASE_URL = "http://127.0.0.1:8787/";
+function inferRustBaseFromEnv() {
+  const bindAddr = process.env.TJARVIS_BIND_ADDR?.trim();
+  if (!bindAddr) {
+    return null;
+  }
+
+  const normalized = bindAddr.includes("://") ? bindAddr : `http://${bindAddr}`;
+
+  try {
+    const parsed = new URL(normalized);
+    return `${parsed.protocol}//${parsed.host}/`;
+  } catch {
+    return null;
+  }
+}
+
+const DEFAULT_RUST_BASE_URL = inferRustBaseFromEnv() ?? "http://127.0.0.1:8787/";
 
 function normalizeBaseUrl(value: string) {
   return value.endsWith("/") ? value : `${value}/`;

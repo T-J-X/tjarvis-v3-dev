@@ -34,6 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import styles from "./studio-workbench.module.css";
 
@@ -342,14 +343,25 @@ export function PostingIdentitiesWorkbench({
 
         <div className={styles.statGrid}>
           <IdentityStat label="Identities" value={String(registry.webhooks.length)} state={registry.webhooksState} />
-          <IdentityStat label="Webhook-ready" value={String(registry.readyWebhookCount)} state={registry.readyWebhookCount > 0 ? "ready" : "watch"} />
+          <IdentityStat label="Ready to send" value={String(registry.readyWebhookCount)} state={registry.readyWebhookCount > 0 ? "ready" : "watch"} />
           <IdentityStat label="Receipts" value={String(registry.deliveries.length)} state={registry.deliveriesState} />
         </div>
+
+        <StudioWorkflowStrip
+          label="Posting identity workflow"
+          steps={[
+            { label: "Configure", detail: "Name and channel", state: aliasName.trim() && effectiveChannelId ? "ready" : "watch" },
+            { label: "Preview", detail: "Discord identity", state: previewName ? "ready" : "watch" },
+            { label: "Send test", detail: "Safe message", state: activeWebhook ? "ready" : "needs-proof" },
+            { label: "Proof", detail: "Receipt saved", state: registry.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Set live", detail: "Explicit status", state: activeWebhook && webhookState(activeWebhook) === "ready" ? "ready" : "needs-proof" },
+          ]}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Create posting identity</FieldLegend>
           <FieldDescription>
-            Rust stores the identity, generates the Discord webhook when live gates allow it, and keeps test mode records when they do not.
+            Create the named Discord sender once, preview the message, then send a safe test before enabling live use.
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
@@ -388,7 +400,7 @@ export function PostingIdentitiesWorkbench({
               onClick={() => createIdentity.mutate()}
             >
               <PlusIcon data-icon="inline-start" />
-              Generate webhook
+              Create identity
             </Button>
           </div>
         </FieldSet>
@@ -400,7 +412,7 @@ export function PostingIdentitiesWorkbench({
                 <TableHead>Alias</TableHead>
                 <TableHead>Channel</TableHead>
                 <TableHead>Avatar</TableHead>
-                <TableHead>Discord webhook</TableHead>
+                <TableHead>Discord state</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Actions</TableHead>
               </TableRow>
@@ -411,14 +423,14 @@ export function PostingIdentitiesWorkbench({
                   <TableCell>
                     <button className={styles.textPickButton} type="button" onClick={() => selectWebhook(webhook)}>
                       <strong>{webhook.name}</strong>
-                      <small>{webhook.id}</small>
+                      <small>Select to edit this sender</small>
                     </button>
                   </TableCell>
                   <TableCell>{channelLabelById(registry.channels, webhook.channel_id)}</TableCell>
                   <TableCell>
                     <IdentityAvatar name={webhook.name} avatarUrl={webhook.avatar_url} />
                   </TableCell>
-                  <TableCell>{webhook.discord_webhook_id ? shortId(webhook.discord_webhook_id) : "test mode record"}</TableCell>
+                  <TableCell>{webhook.discord_webhook_id ? "Webhook ready" : "Test mode record"}</TableCell>
                   <TableCell>
                     <StatusPill state={webhookState(webhook)}>{recordStatusLabel(webhook.status)}</StatusPill>
                   </TableCell>
@@ -470,6 +482,16 @@ export function PostingIdentitiesWorkbench({
           </StatusPill>
         </div>
         <DiscordIdentityPreview name={previewName} avatarUrl={previewAvatar} content={sampleMessage} />
+        <StudioLifecyclePreview
+          label="Posting identity delivery preview"
+          steps={[
+            { label: "Sender picked", detail: previewName, state: previewName ? "ready" : "watch" },
+            { label: "Channel ready", detail: effectiveChannelId ? channelLabelById(registry.channels, effectiveChannelId) : "Pick channel", state: effectiveChannelId ? "ready" : "watch" },
+            { label: "Test message", detail: sampleMessage.trim() ? "Ready" : "Empty", state: sampleMessage.trim() ? "ready" : "watch" },
+            { label: "Receipt stored", detail: `${registry.deliveries.length} proof(s)`, state: registry.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Live identity", detail: activeWebhook ? recordStatusLabel(activeWebhook.status) : "Not selected", state: activeWebhook ? webhookState(activeWebhook) : "needs-proof" },
+          ]}
+        />
         <Field className={styles.messageField}>
           <FieldLabel htmlFor="posting-test-message">Test message</FieldLabel>
           <Textarea
@@ -479,7 +501,7 @@ export function PostingIdentitiesWorkbench({
             onChange={(event) => setSampleMessage(event.target.value)}
           />
           <FieldDescription>
-            The Send test action records a Rust webhook delivery and uses the selected alias identity.
+            Send test records a delivery receipt and uses the selected alias identity.
           </FieldDescription>
         </Field>
         <FieldSet className={styles.sourceForm}>
@@ -948,10 +970,6 @@ function shortChannel(channelId?: string | null) {
     return "channel";
   }
   return channelId.length > 9 ? `#${channelId.slice(-6)}` : `#${channelId}`;
-}
-
-function shortId(value: string) {
-  return value.length > 10 ? `${value.slice(0, 4)}...${value.slice(-4)}` : value;
 }
 
 function initials(name: string) {

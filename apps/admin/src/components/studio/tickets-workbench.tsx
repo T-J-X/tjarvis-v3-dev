@@ -16,10 +16,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -34,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import styles from "./studio-workbench.module.css";
 
@@ -531,6 +533,17 @@ export function TicketsWorkbench({
           <TicketStat label="Forms" value={String(data.forms.length)} state={data.formsState} />
         </div>
 
+        <StudioWorkflowStrip
+          label="Ticket workflow"
+          steps={[
+            { label: "Configure", detail: "Category and intake form", state: data.categoriesState },
+            { label: "Preview", detail: "Discord owner view", state: "test-mode" },
+            { label: "Test", detail: "Open a safe ticket", state: data.ticketsState },
+            { label: "Proof", detail: "Transcript and delivery", state: data.formsState },
+            { label: "Publish", detail: activeCategory?.enabled ? "Enabled" : "Explicit enable", state: activeCategory?.enabled ? "ready" : "needs-proof" },
+          ]}
+        />
+
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activeCategory ? "Edit category" : "Create category"}</FieldLegend>
           <FieldGroup className={styles.formGrid}>
@@ -677,6 +690,7 @@ export function TicketsWorkbench({
           </StatusPill>
         </div>
         <DiscordTicketPreview title={previewTitle} content={previewContent} />
+        <StudioLifecyclePreview label="Ticket lifecycle preview" steps={ticketLifecycleSteps(data.tickets[0]?.status)} />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Open ticket proof</FieldLegend>
@@ -774,8 +788,22 @@ export function TicketsWorkbench({
               </ToggleGroup>
             </Field>
             <Field className={styles.fullSpan}>
-              <FieldLabel htmlFor="ticket-form-answers">Submission answers JSON</FieldLabel>
-              <Textarea id="ticket-form-answers" className={styles.payloadEditor} value={formAnswers} onChange={(event) => setFormAnswers(event.target.value)} />
+              <Accordion type="single" collapsible className={styles.advancedAccordion}>
+                <AccordionItem value="ticket-form-answers">
+                  <AccordionTrigger>Advanced test answers JSON</AccordionTrigger>
+                  <AccordionContent>
+                    <FieldDescription>
+                      Used only when recording a form submission proof. Normal ticket setup does not require editing this.
+                    </FieldDescription>
+                    <Textarea
+                      id="ticket-form-answers"
+                      className={styles.payloadEditor}
+                      value={formAnswers}
+                      onChange={(event) => setFormAnswers(event.target.value)}
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion>
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
@@ -960,6 +988,17 @@ function TicketStat({ label, value, state }: { label: string; value: string; sta
       <StatusPill state={state}>{proofLabel(state)}</StatusPill>
     </span>
   );
+}
+
+function ticketLifecycleSteps(latestStatus?: string) {
+  const normalized = latestStatus?.toLowerCase() ?? "";
+  return [
+    { label: "Opened", detail: latestStatus ? recordStatusLabel(latestStatus) : "Test mode", state: latestStatus ? "ready" : "test-mode" },
+    { label: "Assigned", detail: "Staff owner", state: normalized.includes("assigned") ? "ready" : "watch" },
+    { label: "In progress", detail: "Support work", state: normalized.includes("progress") ? "ready" : "watch" },
+    { label: "Closed", detail: "Resolved", state: normalized.includes("closed") ? "ready" : "needs-proof" },
+    { label: "Transcript saved", detail: "Proof receipt", state: normalized.includes("closed") ? "ready" : "needs-proof" },
+  ] satisfies Array<{ label: string; detail: string; state: ReadinessState }>;
 }
 
 function DiscordTicketPreview({ title, content }: { title: string; content: string }) {

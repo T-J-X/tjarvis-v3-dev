@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import styles from "./studio-workbench.module.css";
 
@@ -424,6 +425,17 @@ export function CommandsWorkbench({
           <CommandStat label="Render proofs" value={String(data.deliveries.length)} state={data.deliveriesState} />
         </div>
 
+        <StudioWorkflowStrip
+          label="Commands workflow"
+          steps={[
+            { label: "Configure", detail: "Command text", state: commandName.trim() && commandContent.trim() ? "ready" : "watch" },
+            { label: "Preview", detail: "Discord reply", state: commandPreview.trim() ? "ready" : "watch" },
+            { label: "Send test", detail: "Rust render", state: activeCommandItem ? "ready" : "needs-proof" },
+            { label: "Proof", detail: "Receipt saved", state: data.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Set live", detail: "Explicit enable", state: commandEnabled ? "ready" : "needs-proof" },
+          ]}
+        />
+
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activeCommandItem ? "Edit command" : "Create command"}</FieldLegend>
           <FieldGroup className={styles.formGrid}>
@@ -620,6 +632,16 @@ export function CommandsWorkbench({
           args={testArgs}
           content={commandPreview}
         />
+        <StudioLifecyclePreview
+          label="Command delivery preview"
+          steps={[
+            { label: "Slash typed", detail: `/${commandName || "hello"}`, state: "ready" },
+            { label: "Alias resolves", detail: aliasName ? `/${aliasName}` : "Optional", state: aliasName ? "ready" : "watch" },
+            { label: "Template renders", detail: testArgs || "No args", state: commandPreview.trim() ? "ready" : "watch" },
+            { label: "Receipt stored", detail: `${data.deliveries.length} proof(s)`, state: data.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Live enabled", detail: commandEnabled ? "Enabled" : "Test mode", state: commandEnabled ? "ready" : "needs-proof" },
+          ]}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activeAlias ? "Edit alias" : "Create alias"}</FieldLegend>
@@ -690,7 +712,7 @@ export function CommandsWorkbench({
                   <TableCell>
                     <button className={styles.textPickButton} type="button" onClick={() => selectAlias(alias)}>
                       <strong>/{alias.alias}</strong>
-                      <small>{alias.id}</small>
+                      <small>Shortcut for /{alias.target}</small>
                     </button>
                   </TableCell>
                   <TableCell>/{alias.target}</TableCell>

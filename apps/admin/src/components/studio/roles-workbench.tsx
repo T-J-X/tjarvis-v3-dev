@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import styles from "./studio-workbench.module.css";
 
@@ -459,6 +460,17 @@ export function RolesWorkbench({
           <RoleStat label="Reactions" value={String(data.reactionRoles.length)} state={data.reactionsState} />
         </div>
 
+        <StudioWorkflowStrip
+          label="Roles workflow"
+          steps={[
+            { label: "Configure", detail: "Panel and channel", state: panelTitle.trim() ? "ready" : "watch" },
+            { label: "Preview", detail: "Role rows", state: draftOptions.length > 0 ? "ready" : "watch" },
+            { label: "Send test", detail: "Discord preview", state: activePanel ? "ready" : "needs-proof" },
+            { label: "Proof", detail: "Binding receipt", state: data.reactionRoles.length > 0 ? "ready" : "watch" },
+            { label: "Set live", detail: "Explicit enable", state: panelEnabled ? "ready" : "needs-proof" },
+          ]}
+        />
+
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activePanel ? "Edit role panel" : "Create role panel"}</FieldLegend>
           <FieldGroup className={styles.formGrid}>
@@ -518,7 +530,7 @@ export function RolesWorkbench({
               onClick={() => activePanel && publishPanel.mutate(activePanel.panel.id)}
             >
               <SendIcon data-icon="inline-start" />
-              Publish
+              Publish panel
             </Button>
           </div>
         </FieldSet>
@@ -540,7 +552,7 @@ export function RolesWorkbench({
                   <TableCell>
                     <button className={styles.textPickButton} type="button" onClick={() => selectPanel(view)}>
                       <strong>{view.panel.title}</strong>
-                      <small>{view.panel.message_id ? `message ${shortId(view.panel.message_id)}` : view.panel.id}</small>
+                      <small>{view.panel.message_id ? `Discord message ${shortId(view.panel.message_id)}` : "Select to edit"}</small>
                     </button>
                   </TableCell>
                   <TableCell>{view.panel.channel_id ? channelLabelById(data.channels, view.panel.channel_id) : "No channel"}</TableCell>
@@ -596,6 +608,16 @@ export function RolesWorkbench({
           </StatusPill>
         </div>
         <DiscordRolePanelPreview title={panelTitle || "Choose your roles"} content={previewContent} />
+        <StudioLifecyclePreview
+          label="Role lifecycle preview"
+          steps={[
+            { label: "Panel saved", detail: activePanel ? "Selected" : "Draft", state: activePanel ? "ready" : "watch" },
+            { label: "Options attached", detail: `${draftOptions.length} row(s)`, state: draftOptions.length > 0 ? "ready" : "watch" },
+            { label: "Preview rendered", detail: serverPreview ? "Rust preview" : "Owner preview", state: previewContent ? "ready" : "watch" },
+            { label: "Reaction bound", detail: `${data.reactionRoles.length} binding(s)`, state: data.reactionRoles.length > 0 ? "ready" : "watch" },
+            { label: "Published", detail: panelEnabled ? "Enabled" : "Test mode", state: panelEnabled ? "ready" : "needs-proof" },
+          ]}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Add panel option</FieldLegend>
@@ -690,7 +712,7 @@ export function RolesWorkbench({
                       setReactionEmoji(role.emoji);
                     }}>
                       <strong>{channelLabelById(data.channels, role.channel_id)}</strong>
-                      <small>{role.message_id}</small>
+                      <small>Message {shortId(role.message_id)}</small>
                     </button>
                   </TableCell>
                   <TableCell>

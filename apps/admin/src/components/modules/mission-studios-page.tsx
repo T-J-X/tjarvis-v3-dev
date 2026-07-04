@@ -13,10 +13,9 @@ export function MissionStudiosPage({ overview }: { overview: AdminOverview }) {
     <div className="page-stack task-flow-page">
       <section className="flow-hero">
         <div>
-          <h2>Choose the job. The app opens the right controls.</h2>
+          <h2>Choose a workflow. TJARVIS opens the right controls.</h2>
           <p>
-            TJARVIS now hides backend-shaped routes behind four owner flows. Pick the outcome,
-            inspect the proof, and only publish when the route is safe.
+            Pick the owner outcome, preview the Discord result, inspect proof, and only publish when the route is safe.
           </p>
         </div>
         <Card className="flow-hero-card" size="sm">
@@ -41,7 +40,7 @@ export function MissionStudiosPage({ overview }: { overview: AdminOverview }) {
       <section className="later-shelf">
         <div>
           <p className="context-label">Coming Later</p>
-          <h2>Planned modules stay visible, but not in the main path.</h2>
+          <h2>Planned modules stay visible, but muted until they are ready.</h2>
         </div>
         <div className="later-module-row">
           {laterModules.map((item) => (

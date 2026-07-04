@@ -3,6 +3,33 @@
   gap: 14px;
 }
 
+.commandGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 0.34fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.workflowPanel {
+  display: grid;
+  gap: 14px;
+  border: 1px solid var(--tj-border, var(--glass-border));
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.018)),
+    var(--tj-panel, var(--surface-1));
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+
+.workflowGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .heroShell {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(320px, 0.35fr);
@@ -425,6 +452,7 @@
 }
 
 @media (max-width: 1260px) {
+  .commandGrid,
   .heroShell,
   .boardGrid,
   .lowerGrid {
@@ -467,7 +495,8 @@
 
   .opsGrid,
   .systemRail,
-  .launchGrid {
+  .launchGrid,
+  .workflowGrid {
     grid-template-columns: 1fr;
   }
 

@@ -36,6 +36,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, type ReadinessState } from "@/components/shared/status";
+import {
+  LiveDiscordCard,
+  MetricTile,
+  ProofChecklist,
+  TranslationMeshMap,
+  type MeshNode,
+  type MeshRoute,
+  type MeshRouteState,
+  type ProofItem,
+} from "@/components/dashboard/dashboard-kit";
 
 import styles from "./studio-workbench.module.css";
 
@@ -179,6 +189,7 @@ export function TranslationMeshWorkbench({
   const [groupName, setGroupName] = useState("Admin test translation mesh");
   const [groupRows, setGroupRows] = useState<MeshChannelDraft[]>(() => defaultMeshDraftRows());
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [activeMeshRouteId, setActiveMeshRouteId] = useState<string | null>(null);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   const routeSourceChannelId = safeChannelId(sourceChannelId, mesh.channelOptions, 0);
@@ -191,6 +202,10 @@ export function TranslationMeshWorkbench({
   );
   const groupChannels = useMemo(() => meshChannelsFromRows(resolvedGroupRows), [resolvedGroupRows]);
   const isEditingGroup = Boolean(editingGroupId);
+  const meshMap = useMemo(
+    () => buildTranslationMeshMap(mesh.groups, mesh.routes, resolvedGroupRows, mesh.channelOptions),
+    [mesh.groups, mesh.routes, mesh.channelOptions, resolvedGroupRows]
+  );
 
   async function refreshTranslation() {
     await Promise.all([
@@ -300,6 +315,10 @@ export function TranslationMeshWorkbench({
         body: JSON.stringify(actorPayload()),
       }),
     onSuccess: async (result) => {
+      const routeId = testRoute.variables;
+      if (typeof routeId === "string") {
+        setActiveMeshRouteId(routeId);
+      }
       report("Route test mode queued", result, (payload) =>
         payload?.delivery_id ? `Test mode delivery ${payload.delivery_id} was recorded.` : "Rust recorded the route test."
       );
@@ -399,6 +418,10 @@ export function TranslationMeshWorkbench({
         }),
       }),
     onSuccess: async (result) => {
+      const group = testGroup.variables;
+      if (group?.group.id) {
+        setActiveMeshRouteId(`group-${group.group.id}-${group.channels[0]?.channel_id}-${group.channels[1]?.channel_id}`);
+      }
       report("Mesh test mode queued", result, (payload) => {
         const count = payload?.delivery_ids?.length ?? payload?.plans?.length ?? 0;
         return `${count} test mode fanout delivery record(s) were created.`;
@@ -437,10 +460,21 @@ export function TranslationMeshWorkbench({
           <StatusPill state={mesh.routesState}>{mesh.routesStatusLabel}</StatusPill>
         </div>
         <div className={styles.statGrid}>
-          <TranslationStat label="Mesh groups" value={String(mesh.groups.length)} state={mesh.groupsState} />
-          <TranslationStat label="Languages" value={String(mesh.languageOptions.length)} state="ready" />
-          <TranslationStat label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
+          <MetricTile label="Mesh groups" value={String(mesh.groups.length)} state={mesh.groupsState} />
+          <MetricTile label="Languages" value={String(mesh.languageOptions.length)} state="ready" />
+          <MetricTile label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
         </div>
+
+        <TranslationMeshMap
+          nodes={meshMap.nodes}
+          routes={meshMap.routes}
+          activeRouteId={activeMeshRouteId}
+          onNodeSelect={(node) => {
+            setSourceChannelId(node.id);
+            setSourceLanguage(node.language);
+          }}
+          onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Create translation route</FieldLegend>
@@ -493,7 +527,7 @@ export function TranslationMeshWorkbench({
                     </span>
                   </TableCell>
                   <TableCell>
-                    {route.source_language.toUpperCase()} to {route.target_language.toUpperCase()}
+                    {languageLabel(route.source_language)} to {languageLabel(route.target_language)}
                   </TableCell>
                   <TableCell>
                     <StatusPill state={route.enabled ? "ready" : "watch"}>{route.enabled ? "Enabled" : "Paused"}</StatusPill>
@@ -553,6 +587,17 @@ export function TranslationMeshWorkbench({
           </div>
           <StatusPill state={mesh.groupsState}>{mesh.groupsStatusLabel}</StatusPill>
         </div>
+
+        <LiveDiscordCard
+          title="Translation state"
+          detail="Routes stay in test mode or paused until the owner explicitly enables them."
+          state={mesh.routesState}
+          indicators={[
+            { label: mesh.providerLabel, state: mesh.providerState },
+            { label: mesh.groupsStatusLabel, state: mesh.groupsState },
+            { label: mesh.routesStatusLabel, state: mesh.routesState },
+          ]}
+        />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{isEditingGroup ? "Edit linked mesh" : "Create linked mesh"}</FieldLegend>
@@ -638,7 +683,7 @@ export function TranslationMeshWorkbench({
                     <div className={styles.channelRow}>
                       {item.channels.map((channel) => (
                         <span key={`${item.group.id}-${channel.channel_id}`}>
-                          <b>{channel.language.toUpperCase()}</b>
+                          <b>{languageLabel(channel.language)}</b>
                           <small>{channelNameForId(mesh.channelOptions, channel.channel_id)}</small>
                         </span>
                       ))}
@@ -698,6 +743,26 @@ export function TranslationMeshWorkbench({
             <AlertDescription>Route, mesh, and test mode write controls require the signed admin session.</AlertDescription>
           </Alert>
         ) : null}
+
+        <ProofChecklist
+          items={[
+            {
+              label: "Owner session",
+              detail: canWrite ? "Signed owner session can create routes and queue tests." : "Sign in before write controls unlock.",
+              state: canWrite ? "ready" : "needs-proof",
+            },
+            {
+              label: "Provider health",
+              detail: mesh.providerDetail,
+              state: mesh.providerState,
+            },
+            {
+              label: "Mesh doctor",
+              detail: mesh.doctorDetail,
+              state: mesh.doctorState,
+            },
+          ] satisfies ProofItem[]}
+        />
       </section>
     </div>
   );
@@ -798,7 +863,7 @@ export function TranslationMeshPreview({
         </div>
         <div className={cn(styles.discordMessage, styles.translated)}>
           <strong>TJARVIS Translation Webhook</strong>
-          <p>{translatedText || `[${safeTarget.toUpperCase()} waiting for Rust test] ${message}`}</p>
+          <p>{translatedText || `[${languageLabel(safeTarget)} waiting for Rust test] ${message}`}</p>
           <small>
             {translatedText
               ? "Translated by the Rust provider endpoint."
@@ -874,14 +939,122 @@ export function TranslationMeshProof({
   );
 }
 
-function TranslationStat({ label, value, state }: { label: string; value: string; state: ReadinessState }) {
-  return (
-    <span className={styles.statCell}>
-      <StatusIcon state={state} />
-      <b>{value}</b>
-      <small>{label}</small>
-    </span>
-  );
+function buildTranslationMeshMap(
+  groups: TranslationGroupBundle[],
+  routes: TranslationRouteRecord[],
+  draftRows: MeshChannelDraft[],
+  channels: DiscordChannelRecord[]
+): { nodes: MeshNode[]; routes: MeshRoute[] } {
+  const nodeMap = new Map<string, { id: string; label: string; detail: string; language: string; state: MeshRouteState }>();
+  const mapRoutes: MeshRoute[] = [];
+
+  for (const route of routes) {
+    addNode(nodeMap, {
+      id: route.source_channel_id,
+      label: channelNameForId(channels, route.source_channel_id),
+      detail: route.webhook_id ? "Webhook ready" : "Webhook proof needed",
+      language: route.source_language,
+      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+    });
+    addNode(nodeMap, {
+      id: route.target_channel_id,
+      label: channelNameForId(channels, route.target_channel_id),
+      detail: route.webhook_id ? "Receives translated posts" : "Webhook proof needed",
+      language: route.target_language,
+      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+    });
+    mapRoutes.push({
+      id: route.id,
+      from: route.source_channel_id,
+      to: route.target_channel_id,
+      label: `${languageLabel(route.source_language)} -> ${languageLabel(route.target_language)}`,
+      state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+    });
+  }
+
+  for (const bundle of groups) {
+    for (const channel of bundle.channels) {
+      addNode(nodeMap, {
+        id: channel.channel_id,
+        label: channelNameForId(channels, channel.channel_id),
+        detail: bundle.group.name,
+        language: channel.language,
+        state: bundle.group.enabled ? (channel.webhook_id ? "live" : "needs-proof") : "paused",
+      });
+    }
+    for (let sourceIndex = 0; sourceIndex < bundle.channels.length; sourceIndex += 1) {
+      for (let targetIndex = sourceIndex + 1; targetIndex < bundle.channels.length; targetIndex += 1) {
+        const source = bundle.channels[sourceIndex];
+        const target = bundle.channels[targetIndex];
+        const ready = Boolean(source.webhook_id && target.webhook_id);
+        mapRoutes.push({
+          id: `group-${bundle.group.id}-${source.channel_id}-${target.channel_id}`,
+          from: source.channel_id,
+          to: target.channel_id,
+          label: `${languageLabel(source.language)} <-> ${languageLabel(target.language)}`,
+          state: bundle.group.enabled ? (ready ? "live" : "needs-proof") : "paused",
+        });
+      }
+    }
+  }
+
+  if (nodeMap.size === 0) {
+    for (const row of draftRows.filter((item) => item.channelId && item.language)) {
+      addNode(nodeMap, {
+        id: row.channelId,
+        label: channelNameForId(channels, row.channelId),
+        detail: "Draft route",
+        language: row.language,
+        state: "test",
+      });
+    }
+    const draftNodes = Array.from(nodeMap.values());
+    for (let sourceIndex = 0; sourceIndex < draftNodes.length; sourceIndex += 1) {
+      for (let targetIndex = sourceIndex + 1; targetIndex < draftNodes.length; targetIndex += 1) {
+        mapRoutes.push({
+          id: `draft-${draftNodes[sourceIndex].id}-${draftNodes[targetIndex].id}`,
+          from: draftNodes[sourceIndex].id,
+          to: draftNodes[targetIndex].id,
+          label: `${languageLabel(draftNodes[sourceIndex].language)} <-> ${languageLabel(draftNodes[targetIndex].language)}`,
+          state: "test",
+        });
+      }
+    }
+  }
+
+  const positionedNodes = Array.from(nodeMap.values()).map((node, index, all) => {
+    const count = Math.max(all.length, 1);
+    const angle = count === 1 ? -Math.PI / 2 : (index / count) * Math.PI * 2 - Math.PI / 2;
+    const radiusX = count <= 2 ? 26 : 34;
+    const radiusY = count <= 2 ? 0 : 30;
+    return {
+      ...node,
+      x: count === 1 ? 50 : 50 + Math.cos(angle) * radiusX,
+      y: count === 1 ? 50 : 50 + Math.sin(angle) * radiusY,
+    };
+  });
+
+  return { nodes: positionedNodes, routes: mapRoutes };
+}
+
+function addNode(
+  nodeMap: Map<string, { id: string; label: string; detail: string; language: string; state: MeshRouteState }>,
+  node: { id: string; label: string; detail: string; language: string; state: MeshRouteState }
+) {
+  const existing = nodeMap.get(node.id);
+  if (!existing || meshStateScore(node.state) > meshStateScore(existing.state)) {
+    nodeMap.set(node.id, node);
+  }
+}
+
+function meshStateScore(state: MeshRouteState) {
+  return {
+    failed: 5,
+    "needs-proof": 4,
+    live: 3,
+    test: 2,
+    paused: 1,
+  }[state];
 }
 
 function ChannelSelect({
@@ -956,7 +1129,7 @@ function LanguageSelect({
           ) : null}
           {languages.map((language) => (
             <SelectItem value={language} key={language}>
-              {language.toUpperCase()}
+              {languageLabel(language)}
             </SelectItem>
           ))}
         </SelectGroup>
@@ -1242,25 +1415,36 @@ function isTranslationTextChannel(channel: DiscordChannelRecord) {
   return ["text", "announcement", "guild_text", "news"].includes(channel.kind);
 }
 
-function routeSummary(route: TranslationRouteRecord) {
-  return `${route.source_language.toUpperCase()} ${shortChannel(route.source_channel_id)} to ${route.target_language.toUpperCase()} ${shortChannel(route.target_channel_id)}`;
+function languageLabel(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim().toUpperCase() : "N/A";
 }
 
-function channelNameForId(channels: DiscordChannelRecord[], channelId: string) {
-  return channels.find((channel) => channel.channel_id === channelId)?.name
-    ? `#${channels.find((channel) => channel.channel_id === channelId)?.name}`
-    : shortChannel(channelId);
+function routeSummary(route: TranslationRouteRecord) {
+  return `${languageLabel(route.source_language)} ${shortChannel(route.source_channel_id)} to ${languageLabel(route.target_language)} ${shortChannel(route.target_channel_id)}`;
+}
+
+function channelNameForId(channels: DiscordChannelRecord[], channelId?: string) {
+  const channel = channels.find((item) => item.channel_id === channelId);
+  if (channel?.name) {
+    return `#${channel.name}`;
+  }
+  return shortChannel(channelId);
 }
 
 function channelLabel(channel: DiscordChannelRecord) {
-  const name = channel.name ? `#${channel.name}` : shortChannel(channel.channel_id);
+  const channelId = typeof channel.channel_id === "string" ? channel.channel_id : "";
+  const name = typeof channel.name === "string" && channel.name ? `#${channel.name}` : shortChannel(channelId);
+  const canSend = typeof channel.bot_can_send_messages === "boolean" ? channel.bot_can_send_messages : false;
+  const canManageWebhooks =
+    typeof channel.bot_can_manage_webhooks === "boolean" ? channel.bot_can_manage_webhooks : false;
   const flags = [
-    channel.bot_can_send_messages ? "send" : "no-send",
-    channel.bot_can_manage_webhooks ? "webhooks" : "no-webhooks",
+    canSend ? "send" : "no-send",
+    canManageWebhooks ? "webhooks" : "no-webhooks",
   ];
   return `${name} (${flags.join(", ")})`;
 }
 
-function shortChannel(channelId: string) {
-  return `#...${channelId.slice(-6)}`;
+function shortChannel(channelId?: string) {
+  const safeChannelId = typeof channelId === "string" ? channelId : "";
+  return `#...${safeChannelId.slice(-6)}`;
 }

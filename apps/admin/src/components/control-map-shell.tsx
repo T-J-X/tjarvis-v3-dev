@@ -12,6 +12,7 @@ import {
   type AdminSession,
 } from "@/lib/admin-auth";
 import { Footer } from "@/components/shared/footer";
+import { PageRenderBoundary } from "@/components/shared/page-render-boundary";
 import { DesktopSidebar } from "@/components/shell/desktop-sidebar";
 import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
 import { PageHeader } from "@/components/shell/page-header";
@@ -105,7 +106,9 @@ export function ControlMapShell({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
           >
-            {renderPage(routeKey, data, adminSession, activeModule)}
+            <PageRenderBoundary fallbackRoute="/admin" currentRoute={routeKey === "overview" ? "/admin" : `/admin/${routeKey}`}>
+              {renderPage(routeKey, data, adminSession, activeModule)}
+            </PageRenderBoundary>
           </motion.div>
           <Footer />
         </main>
