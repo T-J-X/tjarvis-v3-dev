@@ -25,6 +25,20 @@ import { Separator } from "@/components/ui/separator";
 import { LoginSessionToast } from "./login-session-toast";
 import styles from "./login-page.module.css";
 
+const ADMIN_LOGIN_ENV_PREFIX = "[admin-login-startup]";
+const ADMIN_LOGIN_ENV_REPORT = {
+  hasDevLoginUsername: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME?.trim()),
+  hasDevLoginPassword: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD?.trim()),
+  usernameLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME ?? "").trim().length,
+  passwordLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD ?? "").trim().length,
+};
+
+console.info(`${ADMIN_LOGIN_ENV_PREFIX} environment`, {
+  ...ADMIN_LOGIN_ENV_REPORT,
+  configured: ADMIN_LOGIN_ENV_REPORT.hasDevLoginUsername && ADMIN_LOGIN_ENV_REPORT.hasDevLoginPassword,
+  timestamp: new Date().toISOString(),
+});
+
 type AdminLoginPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };

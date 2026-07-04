@@ -1,6 +1,19 @@
 import { proxyRustRequest } from "@/lib/rust-proxy";
 
 const DEV_LOGIN_LOG_PREFIX = "[admin-dev-login]";
+const DEV_LOGIN_ENV_PREFIX = "[admin-startup]";
+const DEV_LOGIN_ENV_REPORT = {
+  hasUsername: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME?.trim()),
+  hasPassword: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD?.trim()),
+  usernameLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME ?? "").trim().length,
+  passwordLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD ?? "").trim().length,
+};
+
+console.info(`${DEV_LOGIN_ENV_PREFIX} environment`, {
+  ...DEV_LOGIN_ENV_REPORT,
+  configured: DEV_LOGIN_ENV_REPORT.hasUsername && DEV_LOGIN_ENV_REPORT.hasPassword,
+  timestamp: new Date().toISOString(),
+});
 
 function redactDevLoginValue(value: string) {
   const trimmed = value.trim();
