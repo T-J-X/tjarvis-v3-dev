@@ -18,6 +18,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { AdminSession } from "@/lib/admin-auth";
+import { ToastBridge } from "@/components/shared/toast-bridge";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
