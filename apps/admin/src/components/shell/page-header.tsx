@@ -25,15 +25,16 @@ export function PageHeader({
   overview,
   title,
   description,
-  apiUnavailable,
   isFetching,
 }: {
   overview: AdminOverview;
   title: string;
   description: string;
-  apiUnavailable: boolean;
   isFetching: boolean;
 }) {
+  const health = useApiHealth();
+  const apiUnavailable = health.status === "offline" || health.status === "unknown";
+
   const writeModeQuery = useQuery({
     queryKey: ["admin-write-mode", overview.guildId],
     queryFn: () => fetchHeaderAdminApi<AdminWriteModeResponse>(`admin/write-mode?guild_id=${encodeURIComponent(overview.guildId)}`),
