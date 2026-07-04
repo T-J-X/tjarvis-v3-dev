@@ -3843,3 +3843,50 @@ a[data-slot="button"][data-radiant-button="secondary"][href$="/studio"] {
     animation: none !important;
   }
 }
+
+/* TJARVIS StatusBadge States */
+.status-badge.state-teal {
+  color: var(--tj-teal);
+  border-color: color-mix(in oklch, var(--tj-teal) 40%, transparent);
+  background: color-mix(in oklch, var(--tj-teal) 10%, transparent);
+}
+.status-icon.state-teal {
+  color: var(--tj-teal);
+}
+
+.status-badge.state-blue {
+  color: var(--tj-blue);
+  border-color: color-mix(in oklch, var(--tj-blue) 40%, transparent);
+  background: color-mix(in oklch, var(--tj-blue) 10%, transparent);
+}
+.status-icon.state-blue {
+  color: var(--tj-blue);
+}
+
+.status-badge.state-amber {
+  color: var(--tj-amber);
+  border-color: color-mix(in oklch, var(--tj-amber) 40%, transparent);
+  background: color-mix(in oklch, var(--tj-amber) 10%, transparent);
+}
+.status-icon.state-amber {
+  color: var(--tj-amber);
+}
+
+.status-badge.state-red {
+  color: var(--tj-red);
+  border-color: color-mix(in oklch, var(--tj-red) 40%, transparent);
+  background: color-mix(in oklch, var(--tj-red) 10%, transparent);
+}
+.status-icon.state-red {
+  color: var(--tj-red);
+}
+
+.status-badge.state-muted {
+  color: var(--text-soft);
+  border-color: var(--divider);
+  background: var(--surface-2);
+}
+.status-icon.state-muted {
+  color: var(--text-soft);
+}
+
