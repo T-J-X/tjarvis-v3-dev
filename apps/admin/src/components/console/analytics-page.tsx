@@ -4,7 +4,7 @@ import { ActivityIcon, UsersIcon, MessageSquareIcon, ArrowUpRightIcon } from "lu
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import styles from "./overview-page.module.css";
 
-export function AnalyticsPage({ overview }: { overview: AdminOverview }) {
+export function AnalyticsPage({}: { overview: AdminOverview }) {
   // Hardcoded for now until Rust metrics endpoint is available
   const stats = [
     { label: "Active Members", value: "2,405", trend: "+12% this week", icon: UsersIcon },

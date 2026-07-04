@@ -13,39 +13,41 @@ const bankedConfigs = [
 
 type PublishingPageProps = { overview: AdminOverview };
 
-export function PublishingPage(_props: PublishingPageProps) {
+export function PublishingPage({}: PublishingPageProps) {
   const [pendingPublishingMode, setPendingPublishingMode] = React.useState<string | null>(null);
-  const [bankModeById, setBankModeById] = React.useState<Record<string, "live" | "test">>({});
-  const pendingTimerRef = React.useRef<number | null>(null);
-
-  React.useEffect(() => {
+  const [bankModeById, setBankModeById] = React.useState<Record<string, "live" | "test">>(() => {
     const seedState = Object.fromEntries(
       bankedConfigs.map((config) => [config.id, config.status === "live" ? "live" : "test"] as const)
     );
-    if (typeof window !== "undefined") {
-      try {
-        const stored = window.localStorage.getItem("tjarvis-publishing-modes");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (typeof parsed === "object" && parsed !== null) {
-            const sanitizedModeById = Object.entries(parsed)
-              .reduce<Record<string, "live" | "test">>((acc, [key, value]) => {
-                if (value === "live" || value === "test") {
-                  acc[key] = value;
-                }
-                return acc;
-              }, {});
-            setBankModeById({ ...seedState, ...sanitizedModeById });
-            return;
-          }
-          return;
-        }
-      } catch {
-        // localStorage state intentionally optional
-      }
+
+    if (typeof window === "undefined") {
+      return seedState;
     }
-    setBankModeById(seedState);
-  }, []);
+
+    try {
+      const stored = window.localStorage.getItem("tjarvis-publishing-modes");
+      if (!stored) {
+        return seedState;
+      }
+
+      const parsed = JSON.parse(stored);
+      if (typeof parsed !== "object" || parsed === null) {
+        return seedState;
+      }
+
+      const sanitizedModeById = Object.entries(parsed).reduce<Record<string, "live" | "test">>((acc, [key, value]) => {
+        if (value === "live" || value === "test") {
+          acc[key] = value;
+        }
+        return acc;
+      }, {});
+
+      return { ...seedState, ...sanitizedModeById };
+    } catch {
+      return seedState;
+    }
+  });
+  const pendingTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (typeof window !== "undefined" && Object.keys(bankModeById).length > 0) {

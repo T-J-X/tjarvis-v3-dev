@@ -3,7 +3,7 @@ import type { AdminOverview } from "@/lib/admin-types";
 import { ShieldAlertIcon, CheckCircle2Icon, SearchIcon } from "lucide-react";
 import styles from "./overview-page.module.css";
 
-export function LogsPage({ overview }: { overview: AdminOverview }) {
+export function LogsPage({}: { overview: AdminOverview }) {
   const mockLogs = [
     { id: 1, action: "Translation Mesh Node updated", status: "success", reason: null, time: "2 min ago" },
     { id: 2, action: "Published Welcome Event", status: "success", reason: null, time: "15 min ago" },

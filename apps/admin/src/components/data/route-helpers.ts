@@ -128,6 +128,9 @@ export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
   if (routeKey === "publishing") {
     return "Publishing Bank";
   }
+  if (routeKey === "channels") {
+    return "Discord Sync";
+  }
   if (routeKey === "modules") {
     return "Task Flows";
   }
@@ -159,6 +162,9 @@ export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) 
   }
   if (routeKey === "user-settings") {
     return "Owner preferences, console feel, and session posture.";
+  }
+  if (routeKey === "channels") {
+    return "Refresh cached channels and roles from Discord so studio selectors stay current.";
   }
   if (studio) {
     return studio.summary;

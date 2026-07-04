@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 
-import { getAdminOverview } from "@/lib/admin-api";
+import { getAdminOverview, getAdminSession } from "@/lib/admin-api";
 import type { AdminOverview } from "@/lib/admin-types";
 import { mockAdminOverview } from "@/lib/mock-admin-data";
 import {
@@ -19,6 +19,7 @@ import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
 import { PageHeader } from "@/components/shell/page-header";
 import { AccessSettingsPage } from "@/components/settings/access-settings-page";
 import { UserSettingsPage } from "@/components/settings/user-settings-page";
+import { ChannelsSyncPage } from "@/components/settings/channels-sync-page";
 import { MissionStudiosPage } from "@/components/modules/mission-studios-page";
 import { PlanningModulePage } from "@/components/modules/planning-module-page";
 import { StudioPage } from "@/components/studio/studio-page";
@@ -40,22 +41,6 @@ import {
   pageTitleFor,
   routeFromPath,
 } from "@/components/data/route-helpers";
-
-async function getAdminSession() {
-  try {
-    const response = await fetch("/api/tjarvis/admin/session", {
-      cache: "no-store",
-    });
-
-    if (!response.ok) {
-      return signedOutAdminSession;
-    }
-
-    return (await response.json()) as AdminSession;
-  } catch {
-    return signedOutAdminSession;
-  }
-}
 
 export function ControlMapShell({
   route,
@@ -158,7 +143,10 @@ function renderPage(
     return <MissionStudiosPage overview={overview} />;
   }
   if (routeKey === "user-settings") {
-    return <UserSettingsPage overview={overview} />;
+    return <UserSettingsPage overview={overview} session={adminSession} />;
+  }
+  if (routeKey === "channels") {
+    return <ChannelsSyncPage overview={overview} session={adminSession} />;
   }
   if (routeKey === "settings") {
     return <AccessSettingsPage overview={overview} session={adminSession} />;

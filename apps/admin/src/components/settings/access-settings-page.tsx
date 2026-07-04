@@ -6,41 +6,24 @@ import { LockKeyholeIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { cn } from "@/lib/utils";
+import {
+  type AdminApiResult,
+  type DiscordRoleRecord,
+  getAdminRbac,
+  getDiscordRoles,
+  updateAdminRbac,
+} from "@/lib/admin-api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { StatusPill } from "@/components/shared/status";
+import { ToastBridge } from "@/components/shared/toast-bridge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
 
 import styles from "./settings-page.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type AdminRbacPolicy = {
-  guildId: string;
-  roleIds: string[];
-  ownerBypass: boolean;
-};
-
-type DiscordRoleRecord = {
-  guild_id: string;
-  role_id: string;
-  name: string | null;
-  position: number | null;
-  is_deleted: boolean;
-};
-
-type DiscordRolesPayload = {
-  roles?: DiscordRoleRecord[];
-};
 
 export function AccessSettingsPage({
   overview,
@@ -50,20 +33,19 @@ export function AccessSettingsPage({
   session: AdminSession;
 }) {
   const queryClient = useQueryClient();
-  const guild = encodeURIComponent(overview.guildId);
   const isPristineForm = React.useRef(true);
   const [selectedRoleIds, setSelectedRoleIds] = React.useState<string[]>([]);
   const [ownerBypass, setOwnerBypass] = React.useState(true);
 
   const policyQuery = useQuery({
     queryKey: ["admin-rbac-policy", overview.guildId],
-    queryFn: () => fetchAdminApi<AdminRbacPolicy>(`admin/rbac?guild_id=${guild}`),
+    queryFn: () => getAdminRbac(overview.guildId),
     staleTime: 20_000,
     retry: false,
   });
   const rolesQuery = useQuery({
     queryKey: ["discord-roles", overview.guildId],
-    queryFn: () => fetchAdminApi<DiscordRolesPayload>(`discord/guilds/${guild}/roles`),
+    queryFn: () => getDiscordRoles(overview.guildId),
     staleTime: 60_000,
     retry: false,
   });
@@ -96,23 +78,22 @@ export function AccessSettingsPage({
 
   const savePolicy = useMutation({
     mutationFn: () =>
-      fetchAdminApi<{ setting?: unknown }>("admin/rbac", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          guild_id: overview.guildId,
-          role_ids: selectedRoleIds,
-          owner_bypass: ownerBypass,
-          actor_user_id: session.user_id,
-        }),
+      updateAdminRbac({
+        guild_id: overview.guildId,
+        role_ids: selectedRoleIds,
+        owner_bypass: ownerBypass,
+        actor_user_id: session.user_id,
       }),
     onSuccess: async (result) => {
       if (result.ok) {
         isPristineForm.current = true;
-        await queryClient.invalidateQueries({ queryKey: ["admin-rbac-policy", overview.guildId] });
-        await queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["admin-rbac-policy", overview.guildId] }),
+          queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
+        ]);
+        ToastBridge.success("RBAC policy saved", { description: "Owner RBAC policy is persisted in Rust." });
+      } else {
+        ToastBridge.error("RBAC save failed", { description: result.error ?? `Rust returned HTTP ${result.status}.` });
       }
     },
   });
@@ -292,8 +273,8 @@ export function AccessSettingsPage({
               <RefreshCwIcon data-icon="inline-start" />
               Reset
             </Button>
-            <Button disabled={!canWrite || !isDirty} onClick={() => savePolicy.mutate()}>
-              Save RBAC
+            <Button disabled={!canWrite || !isDirty || savePolicy.isPending} onClick={() => savePolicy.mutate()}>
+              {savePolicy.isPending ? "Saving..." : "Save RBAC"}
             </Button>
           </CardFooter>
           {(!session.authenticated || saveResult) && (
@@ -320,34 +301,7 @@ export function AccessSettingsPage({
   );
 }
 
-async function fetchAdminApi<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    cache: "no-store",
-    ...init,
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error:
-      payload && typeof payload === "object" && "error" in payload
-        ? String((payload as { error?: unknown }).error)
-        : undefined,
-  };
-}
-
-function policyLabel(result: ApiResult<unknown> | undefined) {
+function policyLabel(result: AdminApiResult<unknown> | undefined) {
   if (!result) {
     return "Waiting";
   }
@@ -360,7 +314,7 @@ function policyLabel(result: ApiResult<unknown> | undefined) {
   return `HTTP ${result.status}`;
 }
 
-function policyStatusText(result: ApiResult<unknown> | undefined, fallback: string) {
+function policyStatusText(result: AdminApiResult<unknown> | undefined, fallback: string) {
   if (!result) {
     return fallback;
   }
