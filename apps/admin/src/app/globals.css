@@ -86,10 +86,10 @@
   --sidebar-border: oklch(0.9 0.01 280 / 12%);
   --sidebar-ring: oklch(0.68 0.19 290 / 76%);
 
-  --canvas: oklch(0.085 0.025 280);
-  --canvas-elevated: oklch(0.1 0.028 278);
-  --surface-0: oklch(0.12 0.022 275 / 60%);
-  --surface-1: oklch(0.14 0.024 274 / 55%);
+  --canvas: var(--tj-bg);
+  --canvas-elevated: var(--tj-panel);
+  --surface-0: var(--tj-bg);
+  --surface-1: var(--tj-panel);
   --surface-2: oklch(0.17 0.02 272 / 50%);
   --surface-3: oklch(0.21 0.018 270 / 45%);
   --divider: oklch(0.9 0.01 280 / 12%);
