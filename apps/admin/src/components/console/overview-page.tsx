@@ -89,49 +89,40 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
 }
 
 function overviewMetrics(overview: AdminOverview): MetricTileItem[] {
-  const readyModules = modules.filter((item) => item.status === "ready" || item.status === "active").length;
-  const needsProof = missionStudios.filter((studio) => ["needs-proof", "blocked", "watch"].includes(studio.status)).length;
   const armedRoutes = overview.workflows.filter((workflow) => workflow.state === "ok").length;
   const doctorWarnings = overview.safetySignals.filter((signal) => signal.state !== "ok").length;
-  const eventsWorkflow = overview.workflows.find((workflow) => workflow.id === "events");
-  const translationWorkflow = overview.workflows.find((workflow) => workflow.id === "translate");
+  
+  const liveModules = overview.moduleSignals.find(s => s.name === "Modules live")?.value ?? 0;
+  const needsProof = overview.moduleSignals.find(s => s.name === "Needs proof")?.value ?? 0;
+  const eventsQueued = overview.moduleSignals.find(s => s.name === "Events queued")?.value ?? 0;
+  const translationsToday = overview.moduleSignals.find(s => s.name === "Translations today")?.value ?? 0;
 
   return [
-    { label: "Modules live", value: String(readyModules), state: readyModules > 0 ? "ready" : "watch" },
+    { label: "Modules live", value: String(liveModules), state: liveModules > 0 ? "ready" : "watch" },
     { label: "Needs proof", value: String(needsProof), state: needsProof > 0 ? "needs-proof" : "ready" },
     { label: "Webhook routes", value: String(armedRoutes), state: armedRoutes > 0 ? "ready" : "watch" },
-    { label: "Events", value: eventsWorkflow?.state === "ok" ? "OK" : "Proof", state: toReadiness(eventsWorkflow?.state ?? "warn") },
-    { label: "Mirror targets", value: compactMetricValue(translationWorkflow?.metric), state: toReadiness(translationWorkflow?.state ?? "warn") },
+    { label: "Events queued", value: String(eventsQueued), state: "ready" },
+    { label: "Translations today", value: String(translationsToday), state: "ready" },
     { label: "Doctor warnings", value: String(doctorWarnings), state: doctorWarnings > 0 ? "needs-proof" : "ready" },
   ];
 }
 
-function compactMetricValue(metric?: string) {
-  const match = metric?.match(/\d+/);
-  return match?.[0] ?? "Proof";
-}
-
-function overviewRailItems(overview: AdminOverview): ProofItem[] {
-  const proofItems = proofQueue
-    .filter((item) => item.state !== "ready")
+function overviewRailItems(overview: AdminOverview, health: import("@/components/shared/api-health-provider").ApiHealthState): ProofItem[] {
+  const proofItems = overview.safetySignals
+    .filter((item) => item.state !== "ok")
     .slice(0, 3)
     .map((item) => ({
       label: item.label,
       detail: item.detail,
-      state: item.state,
-      href: item.href,
+      state: (item.state === "blocked" ? "blocked" : "needs-proof") as import("@/components/shared/status").ReadinessState,
+      href: "/admin/doctor",
     }));
 
   return [
     {
-      label: "Live Discord",
-      detail: overview.writeMode === "live" ? "Live publishing is armed for explicit actions." : "Publishing stays protected until Set live.",
-      state: overview.writeMode === "live" ? "ready" : "test-mode",
-    },
-    {
       label: "Rust API",
-      detail: overview.apiMode === "rust" ? "The admin console is reading live Rust data." : "Fallback data is visible until Rust responds.",
-      state: overview.apiMode === "rust" ? "ready" : "needs-proof",
+      detail: health.status === "healthy" ? "The admin console is reading live Rust data." : "Fallback data is visible until Rust responds.",
+      state: health.status === "healthy" ? "ready" : "needs-proof",
     },
     ...proofItems,
   ];
