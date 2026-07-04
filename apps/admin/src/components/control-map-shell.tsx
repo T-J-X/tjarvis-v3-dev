@@ -78,10 +78,20 @@ export function ControlMapShell({
     retry: false,
   });
 
+  if (!data) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-background text-foreground">
+        <div className="flex flex-col items-center gap-4 text-muted-foreground">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-current border-t-transparent" />
+          <p>Connecting to Rust Backend...</p>
+        </div>
+      </div>
+    );
+  }
+
   const activeModule = findModule(routeKey);
   const pageTitle = pageTitleFor(routeKey, activeModule);
   const pageDescription = pageDescriptionFor(routeKey, activeModule);
-  const apiUnavailable = overviewError || (!isFetching && data.apiMode !== "rust");
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
