@@ -53,11 +53,11 @@
   --font-inter: var(--font-space-grotesk);
   --font-manrope: var(--font-space-grotesk);
   --font-geist-mono: var(--font-jetbrains-mono);
-  --background: oklch(0.085 0.025 280);
+  --background: var(--tj-bg);
   --foreground: oklch(0.96 0.008 90);
-  --card: oklch(0.14 0.024 274 / 55%);
+  --card: var(--tj-panel);
   --card-foreground: oklch(0.96 0.008 90);
-  --popover: oklch(0.21 0.018 270 / 88%);
+  --popover: var(--tj-panel-strong);
   --popover-foreground: oklch(0.96 0.008 90);
   --primary: oklch(0.68 0.19 290);
   --primary-foreground: oklch(0.985 0.01 96);
