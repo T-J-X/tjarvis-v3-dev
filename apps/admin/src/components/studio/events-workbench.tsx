@@ -383,10 +383,9 @@ export function EventsCalendarWorkbench({
         </GlassPanel>
 
         {activeStep === "source" ? (
-          <GlassPanel title="Event source" description="Pick how TJARVIS should receive event data. Manual drafts use the existing JSON feed path.">
+          <GlassPanel title="Event source" description="Pick how TJARVIS should receive event data.">
             <FieldSet className={styles.flowFieldSet}>
               <FieldLegend>Source type</FieldLegend>
-              <FieldDescription>JSON and ICS are backed by the current Rust event source API.</FieldDescription>
               <ToggleGroup
                 type="single"
                 variant="outline"
@@ -404,35 +403,35 @@ export function EventsCalendarWorkbench({
                 <ToggleGroupItem value="discord_sync" disabled>Discord sync</ToggleGroupItem>
               </ToggleGroup>
             </FieldSet>
-            <FieldSet className={styles.flowFieldSet}>
-              <FieldLegend>Source record</FieldLegend>
-              <FieldDescription>
-                Create or select a source before sending test parses or storing events.
-              </FieldDescription>
-              <FieldGroup className={styles.formGrid}>
-                <Field>
-                  <FieldLabel htmlFor="event-source-name">Source name</FieldLabel>
-                  <Input id="event-source-name" value={sourceName} onChange={(event) => setSourceName(event.target.value)} />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="event-source-channel">Posting channel</FieldLabel>
-                  <Input
-                    id="event-source-channel"
-                    placeholder="Discord channel ID"
-                    value={sourceChannelId}
-                    onChange={(event) => setSourceChannelId(event.target.value)}
-                  />
-                  <FieldDescription>Optional. Rust validates webhook readiness when a channel is supplied.</FieldDescription>
-                </Field>
-              </FieldGroup>
-              <div className={styles.buttonRow}>
-                <Button type="button" disabled={!canWrite || busy || !sourceName.trim()} onClick={() => createSource.mutate()}>
-                  <PlusIcon data-icon="inline-start" />
-                  Create source
-                </Button>
-              </div>
-            </FieldSet>
-            {calendar.sources.length > 0 ? (
+            
+            {sourceKind !== "manual" && (
+              <FieldSet className={styles.flowFieldSet}>
+                <FieldLegend>Source connection</FieldLegend>
+                <FieldGroup className={styles.formGrid}>
+                  <Field>
+                    <FieldLabel htmlFor="event-source-name">Source name</FieldLabel>
+                    <Input id="event-source-name" value={sourceName} onChange={(event) => setSourceName(event.target.value)} />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="event-source-channel">Default posting channel</FieldLabel>
+                    <Input
+                      id="event-source-channel"
+                      placeholder="Discord channel ID"
+                      value={sourceChannelId}
+                      onChange={(event) => setSourceChannelId(event.target.value)}
+                    />
+                  </Field>
+                </FieldGroup>
+                <div className={styles.buttonRow}>
+                  <Button type="button" disabled={!canWrite || busy || !sourceName.trim()} onClick={() => createSource.mutate()}>
+                    <PlusIcon data-icon="inline-start" />
+                    Create source
+                  </Button>
+                </div>
+              </FieldSet>
+            )}
+
+            {calendar.sources.length > 0 && sourceKind !== "manual" ? (
               <div className={styles.sourcePickerList}>
                 {calendar.sources.map((source, index) => {
                   const id = stringField(source, "id") ?? `source-${index}`;
@@ -454,13 +453,28 @@ export function EventsCalendarWorkbench({
                 })}
               </div>
             ) : null}
+
+            <Accordion type="single" collapsible className={styles.advancedAccordion}>
+              <AccordionItem value="payload">
+                <AccordionTrigger>Advanced payload (JSON / ICS data)</AccordionTrigger>
+                <AccordionContent>
+                  <Textarea
+                    id="event-feed-payload"
+                    className={styles.payloadEditor}
+                    value={sourceKind === "manual" ? eventPayload : feedPayload}
+                    onChange={(event) => setFeedPayload(event.target.value)}
+                    readOnly={sourceKind === "manual"}
+                  />
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
           </GlassPanel>
         ) : null}
 
         {activeStep === "schedule" ? (
-          <GlassPanel title="Schedule" description="Set the owner-facing details first. Advanced payload output stays tucked away.">
+          <GlassPanel title="Schedule" description="Set the owner-facing details for this event.">
             <FieldSet className={styles.flowFieldSet}>
-              <FieldLegend>Event details</FieldLegend>
+              <FieldLegend>Event Basics</FieldLegend>
               <FieldGroup className={styles.formGrid}>
                 <Field className={styles.fullSpan}>
                   <FieldLabel htmlFor="event-draft-title">Event title</FieldLabel>
@@ -470,6 +484,12 @@ export function EventsCalendarWorkbench({
                   <FieldLabel htmlFor="event-draft-description">Message body</FieldLabel>
                   <Textarea id="event-draft-description" value={draftDescription} onChange={(event) => setDraftDescription(event.target.value)} />
                 </Field>
+              </FieldGroup>
+            </FieldSet>
+            
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Time</FieldLegend>
+              <FieldGroup className={styles.formGrid}>
                 <Field>
                   <FieldLabel htmlFor="event-start-date">Start date</FieldLabel>
                   <Input id="event-start-date" type="date" value={draftStartDate} onChange={(event) => setDraftStartDate(event.target.value)} />
@@ -490,26 +510,27 @@ export function EventsCalendarWorkbench({
                   <FieldLabel htmlFor="event-timezone">Timezone</FieldLabel>
                   <Input id="event-timezone" value={draftTimezone} onChange={(event) => setDraftTimezone(event.target.value)} />
                 </Field>
+              </FieldGroup>
+            </FieldSet>
+
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Recurrence</FieldLegend>
+              <FieldGroup className={styles.formGrid}>
                 <Field>
-                  <FieldLabel htmlFor="event-reminder">Reminder timing</FieldLabel>
-                  <Input id="event-reminder" value={draftReminder} onChange={(event) => setDraftReminder(event.target.value)} />
-                </Field>
-                <Field>
-                  <FieldLabel>Recurrence</FieldLabel>
+                  <FieldLabel>Repeat schedule</FieldLabel>
                   <ToggleGroup type="single" variant="outline" value={draftRecurrence} onValueChange={(value) => value && setDraftRecurrence(value)}>
                     <ToggleGroupItem value="none">None</ToggleGroupItem>
+                    <ToggleGroupItem value="daily">Daily</ToggleGroupItem>
                     <ToggleGroupItem value="weekly">Weekly</ToggleGroupItem>
-                    <ToggleGroupItem value="biweekly">Biweekly</ToggleGroupItem>
+                    <ToggleGroupItem value="monthly">Monthly</ToggleGroupItem>
                   </ToggleGroup>
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="event-mention-role">Mention role</FieldLabel>
-                  <Input id="event-mention-role" placeholder="@events or role ID" value={draftMentionRole} onChange={(event) => setDraftMentionRole(event.target.value)} />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="event-posting-identity">Posting identity</FieldLabel>
-                  <Input id="event-posting-identity" value={postingIdentity} onChange={(event) => setPostingIdentity(event.target.value)} />
-                </Field>
+              </FieldGroup>
+            </FieldSet>
+
+            <FieldSet className={styles.flowFieldSet}>
+              <FieldLegend>Discord Delivery</FieldLegend>
+              <FieldGroup className={styles.formGrid}>
                 <Field>
                   <FieldLabel htmlFor="event-announcement-channel">Target channel</FieldLabel>
                   <Input
@@ -519,39 +540,25 @@ export function EventsCalendarWorkbench({
                     onChange={(event) => setAnnounceChannelId(event.target.value)}
                   />
                 </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-mention-role">Mention role</FieldLabel>
+                  <Input id="event-mention-role" placeholder="@events or role ID" value={draftMentionRole} onChange={(event) => setDraftMentionRole(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-reminder">Reminder timing</FieldLabel>
+                  <Input id="event-reminder" value={draftReminder} onChange={(event) => setDraftReminder(event.target.value)} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="event-posting-identity">Posting identity</FieldLabel>
+                  <Input id="event-posting-identity" value={postingIdentity} onChange={(event) => setPostingIdentity(event.target.value)} />
+                </Field>
               </FieldGroup>
             </FieldSet>
-            <Accordion type="single" collapsible className={styles.advancedAccordion}>
-              <AccordionItem value="payload">
-                <AccordionTrigger>Advanced payload</AccordionTrigger>
-                <AccordionContent>
-                  <Textarea
-                    id="event-feed-payload"
-                    className={styles.payloadEditor}
-                    value={sourceKind === "manual" ? eventPayload : feedPayload}
-                    onChange={(event) => setFeedPayload(event.target.value)}
-                    readOnly={sourceKind === "manual"}
-                  />
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
           </GlassPanel>
         ) : null}
 
         {activeStep === "preview" ? (
-          <GlassPanel title="Preview Discord message" description="The owner should understand the post before any queue or publish action.">
-            <DiscordPreviewCard
-              author={postingIdentity}
-              avatar="EV"
-              title={eventTitle(previewEvent)}
-              body={eventAnnouncementText(previewEvent)}
-              meta={[
-                effectiveAnnounceChannelId ? `#${effectiveAnnounceChannelId.slice(-6)}` : "Channel not selected",
-                draftMentionRole || "No role mention",
-                `${draftRecurrence === "none" ? "One time" : draftRecurrence} · reminder ${draftReminder}`,
-              ]}
-              state={overview.writeMode === "live" ? "ready" : "test-mode"}
-            />
+          <GlassPanel title="Review schedule layout" description="Ensure your event fits into the week appropriately.">
             <div className={styles.weekStrip}>
               {weekdays.map((day, index) => {
                 const dayEvents = calendar.events.filter((event) => eventWeekday(event) === index);
@@ -568,7 +575,6 @@ export function EventsCalendarWorkbench({
 
         {activeStep === "publish" ? (
           <GlassPanel title="Test / Publish" description="Send a test parse, store the event, then queue the announcement only when proof is clean.">
-            <ProofChecklist items={proofItems} />
             <div className={styles.receiptActions}>
               <Button
                 type="button"
@@ -589,11 +595,11 @@ export function EventsCalendarWorkbench({
               </Button>
               <Button
                 type="button"
-                disabled={!canWrite || busy || !activeEventId || !effectiveAnnounceChannelId}
+                disabled={!canWrite || busy || !activeEventId || !effectiveAnnounceChannelId || overview.writeMode !== "live"}
                 onClick={() => announceEvent.mutate(activeEventId)}
               >
                 <SendIcon data-icon="inline-start" />
-                Queue announcement
+                Set Live / Publish
               </Button>
               <Button asChild variant="outline">
                 <Link href="/admin/doctor">Run Doctor</Link>

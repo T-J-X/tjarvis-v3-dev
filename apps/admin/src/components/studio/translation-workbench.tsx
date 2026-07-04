@@ -38,6 +38,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, type ReadinessState } from "@/components/shared/status";
 import {
+  GlassPanel,
   LiveDiscordCard,
   MetricTile,
   ProofChecklist,
@@ -456,144 +457,274 @@ export function TranslationMeshWorkbench({
     Boolean(groupName.trim() && groupChannels.length >= 2 && hasUniqueChannels(groupChannels) && (!isEditingGroup || editingGroupId));
 
   return (
-    <div className={cn(styles.workbench, styles.translationWorkbench)} data-testid="translation-workbench">
-      <section className={styles.livePanel}>
-        <div className={styles.panelHead}>
-          <div>
-            <p className="context-label">Live Rust Mesh</p>
-            <h3>Routes and single-channel tests</h3>
+    <div className={styles.studioFlowLayout} data-testid="translation-workbench">
+      <main className={styles.studioFlowMain}>
+        <GlassPanel
+          title="Translation Mesh"
+          description="Build one translation map across Discord channels."
+          state={mesh.routesState}
+        >
+          <div className={styles.statGrid}>
+            <MetricTile label="Provider" value={mesh.providerLabel} state={mesh.providerState} />
+            <MetricTile label="Mesh mode" value={overview.writeMode === "live" ? "Live" : "Dry-run / Test"} state={overview.writeMode === "live" ? "ready" : "test-mode"} />
+            <MetricTile label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
           </div>
-          <StatusPill state={mesh.routesState}>{mesh.routesStatusLabel}</StatusPill>
-        </div>
-        <div className={styles.statGrid}>
-          <MetricTile label="Mesh groups" value={String(mesh.groups.length)} state={mesh.groupsState} />
-          <MetricTile label="Languages" value={String(mesh.languageOptions.length)} state="ready" />
-          <MetricTile label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
-        </div>
+        </GlassPanel>
 
-        <TranslationMeshMap
-          nodes={meshMap.nodes}
-          routes={meshMap.routes}
-          activeRouteId={activeMeshRouteId}
-          onNodeSelect={(node) => {
-            setSourceChannelId(node.id);
-            setSourceLanguage(node.language);
-          }}
-          onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
-        />
+        <div className={styles.translationWorkbench} style={{ display: "grid", gap: "14px" }}>
+          <div className={styles.studioFlowMain}>
+            <FieldSet className={styles.sourceForm}>
+              <FieldLegend>Create translation route</FieldLegend>
+              <FieldDescription>
+                Creates a one-way Rust translation route. New routes start paused so you can run a test mode check first.
+              </FieldDescription>
+              <FieldGroup className={styles.formGrid}>
+                <Field>
+                  <FieldLabel>Source channel</FieldLabel>
+                  <ChannelSelect channels={mesh.channelOptions} value={routeSourceChannelId} onValueChange={setSourceChannelId} />
+                </Field>
+                <Field>
+                  <FieldLabel>Target channel</FieldLabel>
+                  <ChannelSelect channels={mesh.channelOptions} value={routeTargetChannelId} onValueChange={setTargetChannelId} />
+                </Field>
+                <Field>
+                  <FieldLabel>Source language</FieldLabel>
+                  <LanguageSelect languages={languageOptions} value={safeSourceLanguage} onValueChange={setSourceLanguage} />
+                </Field>
+                <Field>
+                  <FieldLabel>Target language</FieldLabel>
+                  <LanguageSelect languages={languageOptions} value={safeTargetLanguage} onValueChange={setTargetLanguage} />
+                </Field>
+              </FieldGroup>
+              <div className={styles.buttonRow}>
+                <Button type="button" disabled={!canCreateRoute} onClick={() => createRoute.mutate()}>
+                  <PlusIcon data-icon="inline-start" />
+                  Create route
+                </Button>
+              </div>
+            </FieldSet>
 
-        <FieldSet className={styles.sourceForm}>
-          <FieldLegend>Create translation route</FieldLegend>
-          <FieldDescription>
-            Creates a one-way Rust translation route. New routes start paused so you can run a test mode check first.
-          </FieldDescription>
-          <FieldGroup className={styles.formGrid}>
-            <Field>
-              <FieldLabel>Source channel</FieldLabel>
-              <ChannelSelect channels={mesh.channelOptions} value={routeSourceChannelId} onValueChange={setSourceChannelId} />
-            </Field>
-            <Field>
-              <FieldLabel>Target channel</FieldLabel>
-              <ChannelSelect channels={mesh.channelOptions} value={routeTargetChannelId} onValueChange={setTargetChannelId} />
-            </Field>
-            <Field>
-              <FieldLabel>Source language</FieldLabel>
-              <LanguageSelect languages={languageOptions} value={safeSourceLanguage} onValueChange={setSourceLanguage} />
-            </Field>
-            <Field>
-              <FieldLabel>Target language</FieldLabel>
-              <LanguageSelect languages={languageOptions} value={safeTargetLanguage} onValueChange={setTargetLanguage} />
-            </Field>
-          </FieldGroup>
-          <div className={styles.buttonRow}>
-            <Button type="button" disabled={!canCreateRoute} onClick={() => createRoute.mutate()}>
-              <PlusIcon data-icon="inline-start" />
-              Create route
-            </Button>
+            <FieldSet className={styles.sourceForm}>
+              <FieldLegend>{isEditingGroup ? "Edit linked mesh" : "Create linked mesh"}</FieldLegend>
+              <FieldDescription>
+                Add one row per language channel. TJARVIS mirrors a Discord message from any row to every other row in the mesh.
+              </FieldDescription>
+              <FieldGroup className={styles.formGrid}>
+                <Field className={styles.fullSpan}>
+                  <FieldLabel htmlFor="translation-group-name">Mesh name</FieldLabel>
+                  <Input id="translation-group-name" value={groupName} onChange={(event) => setGroupName(event.target.value)} />
+                </Field>
+              </FieldGroup>
+              <FieldGroup className={styles.meshChannelEditor}>
+                {resolvedGroupRows.map((row, index) => (
+                  <div className={styles.meshChannelDraft} key={row.key}>
+                    <Field>
+                      <FieldLabel>Channel {index + 1}</FieldLabel>
+                      <ChannelSelect
+                        channels={mesh.channelOptions}
+                        value={row.channelId}
+                        onValueChange={(value) => updateGroupRow(row.key, { channelId: value })}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel>Language</FieldLabel>
+                      <LanguageSelect
+                        languages={languageOptions}
+                        value={row.language}
+                        onValueChange={(value) => updateGroupRow(row.key, { language: value })}
+                      />
+                    </Field>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={resolvedGroupRows.length <= 2 || busy}
+                      onClick={() => removeGroupRow(row.key)}
+                      aria-label={`Remove channel ${index + 1}`}
+                    >
+                      <XIcon data-icon="inline-start" />
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+              </FieldGroup>
+              <div className={styles.buttonRow}>
+                <Button type="button" variant="outline" disabled={busy || mesh.channelOptions.length <= resolvedGroupRows.length} onClick={addGroupRow}>
+                  <PlusIcon data-icon="inline-start" />
+                  Add channel
+                </Button>
+                {isEditingGroup ? (
+                  <Button type="button" variant="outline" disabled={busy} onClick={resetGroupEditor}>
+                    <XIcon data-icon="inline-start" />
+                    Cancel edit
+                  </Button>
+                ) : null}
+                <Button type="button" disabled={!canCreateGroup} onClick={() => (isEditingGroup ? updateGroup.mutate() : createGroup.mutate())}>
+                  {isEditingGroup ? <PencilIcon data-icon="inline-start" /> : <LanguagesIcon data-icon="inline-start" />}
+                  {isEditingGroup ? "Save mesh" : "Create mesh"}
+                </Button>
+              </div>
+            </FieldSet>
           </div>
-        </FieldSet>
 
-        {mesh.routes.length > 0 ? (
-          <Table className={styles.sourceTable}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Route</TableHead>
-                <TableHead>Languages</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mesh.routes.map((route) => (
-                <TableRow key={route.id}>
-                  <TableCell>
-                    <span className={styles.textPickButton}>
-                      <strong>{channelNameForId(mesh.channelOptions, route.source_channel_id)}</strong>
-                      <small>to {channelNameForId(mesh.channelOptions, route.target_channel_id)}</small>
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    {languageLabel(route.source_language)} to {languageLabel(route.target_language)}
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill state={route.enabled ? "ready" : "watch"}>{route.enabled ? "Enabled" : "Paused"}</StatusPill>
-                  </TableCell>
-                  <TableCell>
-                    <div className={styles.actionButtons}>
-                      <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => testRoute.mutate(route.id)}>
-                        <EyeIcon data-icon="inline-start" />
-                        Test
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!canWrite || busy}
-                        onClick={() => patchRoute.mutate({ id: route.id, enabled: !route.enabled })}
-                      >
-                        {route.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
-                        {route.enabled ? "Pause" : "Enable"}
-                      </Button>
-                      <Button type="button" size="sm" variant="destructive" disabled={!canWrite || busy} onClick={() => deleteRoute.mutate(route.id)}>
-                        <Trash2Icon data-icon="inline-start" />
-                        Delete
-                      </Button>
-                    </div>
-                  </TableCell>
+          <div style={{ display: "grid" }}>
+            <TranslationMeshMap
+              nodes={meshMap.nodes}
+              routes={meshMap.routes}
+              activeRouteId={activeMeshRouteId}
+              onNodeSelect={(node) => {
+                setSourceChannelId(node.id);
+                setSourceLanguage(node.language);
+              }}
+              onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
+            />
+          </div>
+        </div>
+
+        <GlassPanel title="Single routes" description="One-way translation paths.">
+          {mesh.routes.length > 0 ? (
+            <Table className={styles.sourceTable}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Route</TableHead>
+                  <TableHead>Languages</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Actions</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : (
-          <Empty className={styles.emptyState}>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <AlertTriangleIcon />
-              </EmptyMedia>
-              <EmptyTitle>No translation routes yet</EmptyTitle>
-              <EmptyDescription>Create a route above, then run a Rust test mode delivery test.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
+              </TableHeader>
+              <TableBody>
+                {mesh.routes.map((route) => (
+                  <TableRow key={route.id}>
+                    <TableCell>
+                      <span className={styles.textPickButton}>
+                        <strong>{channelNameForId(mesh.channelOptions, route.source_channel_id)}</strong>
+                        <small>to {channelNameForId(mesh.channelOptions, route.target_channel_id)}</small>
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {languageLabel(route.source_language)} to {languageLabel(route.target_language)}
+                    </TableCell>
+                    <TableCell>
+                      <StatusPill state={route.enabled ? "ready" : "watch"}>{route.enabled ? "Enabled" : "Paused"}</StatusPill>
+                    </TableCell>
+                    <TableCell>
+                      <div className={styles.actionButtons}>
+                        <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => testRoute.mutate(route.id)}>
+                          <EyeIcon data-icon="inline-start" />
+                          Test
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!canWrite || busy}
+                          onClick={() => patchRoute.mutate({ id: route.id, enabled: !route.enabled })}
+                        >
+                          {route.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
+                          {route.enabled ? "Pause" : "Enable"}
+                        </Button>
+                        <Button type="button" size="sm" variant="destructive" disabled={!canWrite || busy} onClick={() => deleteRoute.mutate(route.id)}>
+                          <Trash2Icon data-icon="inline-start" />
+                          Delete
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <Empty className={styles.emptyState}>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <AlertTriangleIcon />
+                </EmptyMedia>
+                <EmptyTitle>No translation routes yet</EmptyTitle>
+                <EmptyDescription>Create a route above, then run a Rust test mode delivery test.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </GlassPanel>
 
-        {notice ? (
-          <Alert className={styles.resultAlert} variant={notice.state === "blocked" ? "destructive" : "default"}>
-            <StatusIcon state={notice.state} />
-            <AlertTitle>{notice.title}</AlertTitle>
-            <AlertDescription>{notice.detail}</AlertDescription>
-          </Alert>
-        ) : null}
-      </section>
+        <GlassPanel title="Linked meshes" description="Multi-channel translation fanouts.">
+          {mesh.groups.length > 0 ? (
+            <Table className={styles.eventTable}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Mesh</TableHead>
+                  <TableHead>Channels</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {mesh.groups.map((item) => (
+                  <TableRow key={item.group.id}>
+                    <TableCell>
+                      <span className={styles.textPickButton}>
+                        <strong>{item.group.name}</strong>
+                        <small>{item.channels.length} channel(s)</small>
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <div className={styles.channelRow}>
+                        {item.channels.map((channel) => (
+                          <span key={`${item.group.id}-${channel.channel_id}`}>
+                            <b>{languageLabel(channel.language)}</b>
+                            <small>{channelNameForId(mesh.channelOptions, channel.channel_id)}</small>
+                          </span>
+                        ))}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <StatusPill state={item.group.enabled ? "ready" : "watch"}>
+                        {item.group.enabled ? "Enabled" : "Paused"}
+                      </StatusPill>
+                    </TableCell>
+                    <TableCell>
+                      <div className={styles.actionButtons}>
+                        <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => editGroup(item)}>
+                          <PencilIcon data-icon="inline-start" />
+                          Edit
+                        </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => testGroup.mutate(item)}>
+                          <SendIcon data-icon="inline-start" />
+                          Test
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!canWrite || busy}
+                          onClick={() => patchGroup.mutate({ id: item.group.id, enabled: !item.group.enabled })}
+                        >
+                          {item.group.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
+                          {item.group.enabled ? "Pause" : "Enable"}
+                        </Button>
+                        <Button type="button" size="sm" variant="destructive" disabled={!canWrite || busy} onClick={() => deleteGroup.mutate(item.group.id)}>
+                          <Trash2Icon data-icon="inline-start" />
+                          Delete
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <Empty className={styles.emptyState}>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <LanguagesIcon />
+                </EmptyMedia>
+                <EmptyTitle>No linked meshes yet</EmptyTitle>
+                <EmptyDescription>Create a mesh group above to record a real Rust fanout configuration.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
+        </GlassPanel>
+      </main>
 
-      <section className={styles.livePanel}>
-        <div className={styles.panelHead}>
-          <div>
-            <p className="context-label">Mesh Groups</p>
-            <h3>Linked channel fanout</h3>
-          </div>
-          <StatusPill state={mesh.groupsState}>{mesh.groupsStatusLabel}</StatusPill>
-        </div>
-
+      <aside className={styles.studioRail}>
         <LiveDiscordCard
           title="Translation state"
           detail="Routes stay in test mode or paused until the owner explicitly enables them."
@@ -604,143 +735,28 @@ export function TranslationMeshWorkbench({
             { label: mesh.routesStatusLabel, state: mesh.routesState },
           ]}
         />
-
-        <FieldSet className={styles.sourceForm}>
-          <FieldLegend>{isEditingGroup ? "Edit linked mesh" : "Create linked mesh"}</FieldLegend>
-          <FieldDescription>
-            Add one row per language channel. TJARVIS mirrors a Discord message from any row to every other row in the mesh.
-          </FieldDescription>
-          <FieldGroup className={styles.formGrid}>
-            <Field className={styles.fullSpan}>
-              <FieldLabel htmlFor="translation-group-name">Mesh name</FieldLabel>
-              <Input id="translation-group-name" value={groupName} onChange={(event) => setGroupName(event.target.value)} />
-            </Field>
-          </FieldGroup>
-          <FieldGroup className={styles.meshChannelEditor}>
-            {resolvedGroupRows.map((row, index) => (
-              <div className={styles.meshChannelDraft} key={row.key}>
-                <Field>
-                  <FieldLabel>Channel {index + 1}</FieldLabel>
-                  <ChannelSelect
-                    channels={mesh.channelOptions}
-                    value={row.channelId}
-                    onValueChange={(value) => updateGroupRow(row.key, { channelId: value })}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel>Language</FieldLabel>
-                  <LanguageSelect
-                    languages={languageOptions}
-                    value={row.language}
-                    onValueChange={(value) => updateGroupRow(row.key, { language: value })}
-                  />
-                </Field>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={resolvedGroupRows.length <= 2 || busy}
-                  onClick={() => removeGroupRow(row.key)}
-                  aria-label={`Remove channel ${index + 1}`}
-                >
-                  <XIcon data-icon="inline-start" />
-                  Remove
-                </Button>
-              </div>
-            ))}
-          </FieldGroup>
-          <div className={styles.buttonRow}>
-            <Button type="button" variant="outline" disabled={busy || mesh.channelOptions.length <= resolvedGroupRows.length} onClick={addGroupRow}>
-              <PlusIcon data-icon="inline-start" />
-              Add channel
-            </Button>
-            {isEditingGroup ? (
-              <Button type="button" variant="outline" disabled={busy} onClick={resetGroupEditor}>
-                <XIcon data-icon="inline-start" />
-                Cancel edit
-              </Button>
-            ) : null}
-            <Button type="button" disabled={!canCreateGroup} onClick={() => (isEditingGroup ? updateGroup.mutate() : createGroup.mutate())}>
-              {isEditingGroup ? <PencilIcon data-icon="inline-start" /> : <LanguagesIcon data-icon="inline-start" />}
-              {isEditingGroup ? "Save mesh" : "Create mesh"}
-            </Button>
-          </div>
-        </FieldSet>
-
-        {mesh.groups.length > 0 ? (
-          <Table className={styles.eventTable}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Mesh</TableHead>
-                <TableHead>Channels</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mesh.groups.map((item) => (
-                <TableRow key={item.group.id}>
-                  <TableCell>
-                    <span className={styles.textPickButton}>
-                      <strong>{item.group.name}</strong>
-                      <small>{item.channels.length} channel(s)</small>
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className={styles.channelRow}>
-                      {item.channels.map((channel) => (
-                        <span key={`${item.group.id}-${channel.channel_id}`}>
-                          <b>{languageLabel(channel.language)}</b>
-                          <small>{channelNameForId(mesh.channelOptions, channel.channel_id)}</small>
-                        </span>
-                      ))}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <StatusPill state={item.group.enabled ? "ready" : "watch"}>
-                      {item.group.enabled ? "Enabled" : "Paused"}
-                    </StatusPill>
-                  </TableCell>
-                  <TableCell>
-                    <div className={styles.actionButtons}>
-                      <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => editGroup(item)}>
-                        <PencilIcon data-icon="inline-start" />
-                        Edit
-                      </Button>
-                      <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => testGroup.mutate(item)}>
-                        <SendIcon data-icon="inline-start" />
-                        Test
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!canWrite || busy}
-                        onClick={() => patchGroup.mutate({ id: item.group.id, enabled: !item.group.enabled })}
-                      >
-                        {item.group.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
-                        {item.group.enabled ? "Pause" : "Enable"}
-                      </Button>
-                      <Button type="button" size="sm" variant="destructive" disabled={!canWrite || busy} onClick={() => deleteGroup.mutate(item.group.id)}>
-                        <Trash2Icon data-icon="inline-start" />
-                        Delete
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : (
-          <Empty className={styles.emptyState}>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <LanguagesIcon />
-              </EmptyMedia>
-              <EmptyTitle>No linked meshes yet</EmptyTitle>
-              <EmptyDescription>Create a mesh group above to record a real Rust fanout configuration.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
+        
+        <GlassPanel title="Proof checklist" description="Only blocked or proof-needed states should pull owner attention.">
+          <ProofChecklist
+            items={[
+              {
+                label: "Owner session",
+                detail: canWrite ? "Signed owner session can create routes and queue tests." : "Sign in before write controls unlock.",
+                state: canWrite ? "ready" : "needs-proof",
+              },
+              {
+                label: "Provider health",
+                detail: mesh.providerDetail,
+                state: mesh.providerState,
+              },
+              {
+                label: "Mesh doctor",
+                detail: mesh.doctorDetail,
+                state: mesh.doctorState,
+              },
+            ] satisfies ProofItem[]}
+          />
+        </GlassPanel>
 
         {!canWrite ? (
           <Alert className={styles.resultAlert}>
@@ -750,26 +766,14 @@ export function TranslationMeshWorkbench({
           </Alert>
         ) : null}
 
-        <ProofChecklist
-          items={[
-            {
-              label: "Owner session",
-              detail: canWrite ? "Signed owner session can create routes and queue tests." : "Sign in before write controls unlock.",
-              state: canWrite ? "ready" : "needs-proof",
-            },
-            {
-              label: "Provider health",
-              detail: mesh.providerDetail,
-              state: mesh.providerState,
-            },
-            {
-              label: "Mesh doctor",
-              detail: mesh.doctorDetail,
-              state: mesh.doctorState,
-            },
-          ] satisfies ProofItem[]}
-        />
-      </section>
+        {notice ? (
+          <Alert className={styles.resultAlert} variant={notice.state === "blocked" ? "destructive" : "default"}>
+            <StatusIcon state={notice.state} />
+            <AlertTitle>{notice.title}</AlertTitle>
+            <AlertDescription>{notice.detail}</AlertDescription>
+          </Alert>
+        ) : null}
+      </aside>
     </div>
   );
 }
@@ -1028,15 +1032,21 @@ function buildTranslationMeshMap(
     }
   }
 
-  const positionedNodes = Array.from(nodeMap.values()).map((node, index, all) => {
-    const count = Math.max(all.length, 1);
-    const angle = count === 1 ? -Math.PI / 2 : (index / count) * Math.PI * 2 - Math.PI / 2;
-    const radiusX = count <= 2 ? 26 : 34;
-    const radiusY = count <= 2 ? 0 : 30;
+  const nodesArray = Array.from(nodeMap.values());
+  const languages = Array.from(new Set(nodesArray.map((n) => n.language))).sort();
+  
+  const positionedNodes = nodesArray.map((node) => {
+    const langIndex = languages.indexOf(node.language);
+    const langNodes = nodesArray.filter((n) => n.language === node.language);
+    const nodeIndex = langNodes.findIndex((n) => n.id === node.id);
+    
+    const x = languages.length <= 1 ? 50 : 20 + (60 * langIndex) / (languages.length - 1);
+    const y = langNodes.length <= 1 ? 50 : 20 + (60 * nodeIndex) / (langNodes.length - 1);
+    
     return {
       ...node,
-      x: count === 1 ? 50 : 50 + Math.cos(angle) * radiusX,
-      y: count === 1 ? 50 : 50 + Math.sin(angle) * radiusY,
+      x,
+      y,
     };
   });
 

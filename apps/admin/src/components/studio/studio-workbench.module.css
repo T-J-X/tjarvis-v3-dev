@@ -29,7 +29,13 @@
   border: 1px solid var(--tj-border, var(--divider));
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.16);
-  padding: 12px;
+  padding: 14px;
+  transition: box-shadow var(--duration-fast) var(--ease-out-expo), border-color var(--duration-fast) var(--ease-out-expo);
+}
+
+.flowFieldSet:focus-within {
+  border-color: var(--tj-border-strong);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.08);
 }
 
 .sourceKindToggle {
@@ -68,6 +74,8 @@
   background:
     linear-gradient(90deg, rgba(34, 211, 238, 0.1), rgba(139, 92, 246, 0.06)),
     rgba(255, 255, 255, 0.045);
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.12);
+  transform: translateY(-1px);
 }
 
 .sourcePicker strong {
