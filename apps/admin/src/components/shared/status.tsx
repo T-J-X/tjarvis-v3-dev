@@ -6,15 +6,24 @@ import { cn } from "@/lib/utils";
 import type { SignalState } from "@/lib/admin-types";
 
 export type ReadinessState =
-  | "active"
+  | "live"
   | "ready"
+  | "connected"
+  | "test"
+  | "needs-proof"
+  | "warning"
+  | "failed"
+  | "paused"
+  | "planning"
+  | "session"
+  | "rust-data"
+  // Legacy aliases
+  | "active"
   | "test-mode"
   | "watch"
-  | "planning"
-  | "needs-proof"
   | "blocked";
 
-export function StatusPill({
+export function StatusBadge({
   state,
   children,
   className,
