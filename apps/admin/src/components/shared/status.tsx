@@ -43,32 +43,53 @@ export function StatusBadge({
   );
 }
 
+// Legacy alias for gradual refactor
+export const StatusPill = StatusBadge;
+
 export function StatusIcon({ state }: { state: ReadinessState }) {
-  if (state === "blocked") {
+  if (state === "failed" || state === "blocked") {
     return <XCircleIcon className={cn("status-icon", statusClass(state))} />;
   }
-  if (state === "watch" || state === "needs-proof" || state === "test-mode") {
+  if (state === "needs-proof" || state === "warning" || state === "session" || state === "watch") {
     return <AlertTriangleIcon className={cn("status-icon", statusClass(state))} />;
+  }
+  if (state === "test" || state === "test-mode" || state === "paused" || state === "planning") {
+    return <InfoIcon className={cn("status-icon", statusClass(state))} />;
+  }
+  if (state === "live" || state === "connected" || state === "rust-data") {
+    return <ActivityIcon className={cn("status-icon", statusClass(state))} />;
   }
   return <CheckCircle2Icon className={cn("status-icon", statusClass(state))} />;
 }
 
 export function statusLabel(state: ReadinessState) {
   switch (state) {
+    case "live":
     case "active":
-      return "Active";
+      return "Live";
     case "ready":
       return "Ready";
+    case "connected":
+      return "Connected";
+    case "test":
     case "test-mode":
       return "Test mode";
-    case "watch":
-      return "Watch";
-    case "planning":
-      return "Planning";
     case "needs-proof":
       return "Needs proof";
+    case "warning":
+    case "watch":
+      return "Warning";
+    case "failed":
     case "blocked":
-      return "Blocked";
+      return "Failed";
+    case "paused":
+      return "Paused";
+    case "planning":
+      return "Planning";
+    case "session":
+      return "Session req.";
+    case "rust-data":
+      return "Rust Data";
   }
 }
 
