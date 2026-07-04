@@ -112,23 +112,56 @@ export function recordStatusLabel(status: string | null | undefined) {
 }
 
 export function statusClass(state: ReadinessState) {
-  return `state-${state}`;
+  // We map the states to specific CSS classes that will be defined in globals.css
+  switch (state) {
+    case "live":
+    case "connected":
+    case "rust-data":
+    case "ready":
+    case "active":
+      return "state-teal";
+    case "test":
+    case "test-mode":
+      return "state-blue";
+    case "needs-proof":
+    case "warning":
+    case "watch":
+    case "planning":
+      return "state-amber";
+    case "session":
+    case "failed":
+    case "blocked":
+      return "state-red";
+    case "paused":
+      return "state-muted";
+    default:
+      return "state-muted";
+  }
 }
 
 export function statusScore(state: ReadinessState) {
   return {
+    live: 100,
     active: 100,
     ready: 100,
+    connected: 100,
+    test: 72,
     "test-mode": 72,
     watch: 62,
+    warning: 62,
     planning: 25,
     "needs-proof": 48,
+    paused: 30,
+    session: 0,
+    "rust-data": 100,
+    failed: 0,
     blocked: 10,
   }[state];
 }
 
 export function toReadiness(state: SignalState): ReadinessState {
   if (state === "ok") return "ready";
-  if (state === "warn") return "watch";
-  return "blocked";
+  if (state === "warn") return "warning";
+  if (state === "blocked") return "failed";
+  return "planning";
 }
