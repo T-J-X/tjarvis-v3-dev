@@ -109,8 +109,7 @@ export function ControlMapShell({
             overview={data}
             title={pageTitle}
             description={pageDescription}
-            apiUnavailable={apiUnavailable}
-            isFetching={isFetching}
+            isFetching={isFetching || health.status === "unknown"}
           />
           <motion.div
             className={styles.content}
