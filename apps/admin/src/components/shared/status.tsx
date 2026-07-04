@@ -1,4 +1,4 @@
-import { AlertTriangleIcon, CheckCircle2Icon, XCircleIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon, XCircleIcon, InfoIcon, ActivityIcon } from "lucide-react";
 import type * as React from "react";
 
 import { Badge } from "@/components/ui/badge";
