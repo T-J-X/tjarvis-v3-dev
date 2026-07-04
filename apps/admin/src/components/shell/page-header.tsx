@@ -5,6 +5,8 @@ import { StatusPill, type ReadinessState } from "@/components/shared/status";
 import { OwnerMenu } from "@/components/shell/owner-menu";
 import styles from "./page-header.module.css";
 
+import { useApiHealth } from "@/components/shared/api-health-provider";
+
 type AdminWriteModeResponse = {
   guildId: string;
   writeMode: "dry_run" | "live";
