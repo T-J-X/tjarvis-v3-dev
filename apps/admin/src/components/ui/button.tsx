@@ -55,11 +55,7 @@ function Button({
   asChild = false,
   radiant,
   ...props
-}: React.ComponentProps<"button"> &
-  VariantProps<typeof buttonVariants> & {
-    asChild?: boolean
-    radiant?: RadiantButtonTone
-  }) {
+}: ButtonProps) {
   return (
     <RadiantButton
       asChild={asChild}
