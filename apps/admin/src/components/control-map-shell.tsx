@@ -52,7 +52,14 @@ export function ControlMapShell({
   const pathname = usePathname();
   const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
   const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
-  const { data, isFetching } = useQuery({
+  const {
+    data,
+    isFetching,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ["admin-overview", mockAdminOverview.guildId],
     queryFn: () => getAdminOverview(mockAdminOverview.guildId),
   });
@@ -66,12 +73,53 @@ export function ControlMapShell({
     retry: false,
   });
 
-  if (!data) {
+  if (isLoading && !data) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background text-foreground">
         <div className="flex flex-col items-center gap-4 text-muted-foreground">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-current border-t-transparent" />
           <p>Connecting to Rust Backend...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data && isError) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-background text-foreground px-4">
+        <div className="max-w-lg space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow">
+          <p className="text-lg font-semibold">Rust backend unavailable.</p>
+          <p className="text-sm text-muted-foreground">
+            {error instanceof Error ? error.message : "Unable to reach /api/tjarvis/admin/overview from the Next server."}
+          </p>
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                void refetch();
+              }}
+              className="rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              Retry
+            </button>
+            <a
+              href="/admin"
+              className="inline-flex items-center rounded-md border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+            >
+              Refresh page
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center bg-background text-foreground px-4">
+        <div className="max-w-lg space-y-3 rounded-lg border border-border bg-card p-6 text-card-foreground shadow">
+          <p className="text-lg font-semibold">Rust backend not ready yet.</p>
+          <p className="text-sm text-muted-foreground">Waiting for API data before rendering admin shell.</p>
         </div>
       </div>
     );

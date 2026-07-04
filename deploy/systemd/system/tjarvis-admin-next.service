@@ -12,6 +12,7 @@ Environment=PATH=/home/terry/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 EnvironmentFile=/home/terry/tjarvis-v3-rust/apps/admin/.env.local
 Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
+ExecStartPre=/home/terry/.local/bin/npm run build
 ExecStart=/home/terry/.local/bin/npm run start -- --hostname 127.0.0.1 --port 3090
 Restart=always
 RestartSec=2
