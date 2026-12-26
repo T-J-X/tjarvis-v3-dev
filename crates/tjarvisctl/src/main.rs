@@ -1,13 +1,13 @@
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
-use clap::{Args, Parser, Subcommand};
+use clap::{Parser, Subcommand};
 use secrecy::ExposeSecret;
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
+    process::Command as ProcessCommand,
 };
 use tjarvis_core::WriteMode;
 
@@ -108,14 +108,17 @@ enum DiscordChannelsCommand {
 enum BackupCommand {
     Create,
     List,
-    Verify(FileArg),
-    Restore(FileArg),
-}
-
-#[derive(Debug, Args)]
-struct FileArg {
-    #[arg(long)]
-    file: String,
+    Verify {
+        #[arg(long)]
+        file: PathBuf,
+    },
+    Restore {
+        #[arg(long)]
+        file: PathBuf,
+        /// Exact database name in the configured development or test URL.
+        #[arg(long)]
+        confirm_database: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -293,6 +296,9 @@ enum JobsCommand {
         limit: i64,
     },
     ScheduleAnnouncement {
+        /// Keep this post in Test mode even if Live is enabled before delivery.
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         guild_id: String,
         #[arg(long)]
@@ -532,6 +538,10 @@ async fn discord_live_smoke_preflight(config: &tjarvis_config::AppConfig) -> Res
         println!("channel_cache: unavailable until DISCORD_DEV_GUILD_ID is configured");
     }
 
+    let requested = match config.discord.dev_guild_id.as_deref() {
+        Some(guild_id) => requested_write_mode(&pool, guild_id).await?,
+        None => None,
+    };
     println!(
         "next_action: {}",
         live_smoke_next_action(
@@ -540,6 +550,7 @@ async fn discord_live_smoke_preflight(config: &tjarvis_config::AppConfig) -> Res
             blocked,
             cached_channel_count,
             blocked_channel_count,
+            requested.as_deref(),
         )
     );
 
@@ -552,6 +563,7 @@ fn live_smoke_next_action(
     doctor_blocked: usize,
     cached_channel_count: usize,
     blocked_channel_count: usize,
+    requested: Option<&str>,
 ) -> String {
     if !discord_plan.configured {
         return "run `cargo run -p tjarvisctl -- setup discord-env` with the new V3 Discord bot token"
@@ -575,8 +587,20 @@ fn live_smoke_next_action(
         return "start `tjarvisd`, verify `/tjarvis status` and `/tjarvis doctor`, then switch live only after Doctor is clear"
             .to_owned();
     }
-    "ready for credentialed Translation Mesh live smoke: create/check webhooks, send a test message, inspect receipts"
-        .to_owned()
+    if !config.write_mode.for_guild(requested).allows_live_writes() {
+        return "guild is in Test mode. Review `/tjarvis status` and `/tjarvis doctor` first"
+            .to_owned();
+    }
+    "verify target webhook and module readiness with `translation live-smoke-readiness`".to_owned()
+}
+
+async fn requested_write_mode(pool: &sqlx::PgPool, guild_id: &str) -> Result<Option<String>> {
+    let setting = tjarvis_db::get_guild_setting(pool, guild_id, RUNTIME_WRITE_MODE_SETTING).await?;
+    Ok(setting
+        .as_ref()
+        .and_then(|record| record.value.get("write_mode"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned))
 }
 
 async fn discord_channels(
@@ -865,55 +889,50 @@ async fn db(command: DbCommand, config: &tjarvis_config::AppConfig) -> Result<()
 
 fn backup(command: BackupCommand, config: &tjarvis_config::AppConfig) -> Result<()> {
     match command {
-        BackupCommand::Create => backup_create(config),
+        BackupCommand::Create => {
+            let backup = tjarvis_db::backups::create(
+                &config.backup_dir,
+                config.database_url.expose_secret(),
+                &config.env,
+            )?;
+            println!(
+                "backup created: {} bytes={}",
+                backup.path.display(),
+                backup.size_bytes
+            );
+            Ok(())
+        }
         BackupCommand::List => backup_list(config),
-        BackupCommand::Verify(arg) => backup_verify(&arg.file),
-        BackupCommand::Restore(arg) => backup_restore(&arg.file, config),
+        BackupCommand::Verify { file } => {
+            tjarvis_db::backups::verify_local(
+                &file,
+                config.database_url.expose_secret(),
+                &config.env,
+            )?;
+            println!("backup verified: {}", file.display());
+            Ok(())
+        }
+        BackupCommand::Restore {
+            file,
+            confirm_database,
+        } => {
+            // AppConfig supplies development defaults for ordinary commands.
+            // Never use an implicit environment or database for a destructive restore.
+            for key in ["TJARVIS_ENV", "DATABASE_URL"] {
+                if !std::env::var(key).is_ok_and(|value| !value.trim().is_empty()) {
+                    bail!("backup restore requires an explicit {key}");
+                }
+            }
+            tjarvis_db::backups::restore(
+                &file,
+                config.database_url.expose_secret(),
+                &config.env,
+                &confirm_database,
+            )?;
+            println!("backup restored: {}", file.display());
+            Ok(())
+        }
     }
-}
-
-fn backup_create(config: &tjarvis_config::AppConfig) -> Result<()> {
-    fs::create_dir_all(&config.backup_dir).with_context(|| {
-        format!(
-            "failed to create backup directory {}",
-            config.backup_dir.display()
-        )
-    })?;
-
-    let filename = format!("tjarvis-v3-{}.dump", Utc::now().format("%Y%m%d%H%M%S"));
-    let path = config.backup_dir.join(filename);
-    let output = File::create(&path)
-        .with_context(|| format!("failed to create backup file {}", path.display()))?;
-
-    let status = ProcessCommand::new("docker")
-        .args([
-            "exec",
-            "tjarvis-v3-postgres-1",
-            "pg_dump",
-            "-U",
-            "tjarvis",
-            "-d",
-            "tjarvis",
-            "-Fc",
-            "--no-owner",
-            "--no-privileges",
-        ])
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::piped())
-        .status()
-        .context("failed to start pg_dump through Docker")?;
-
-    if !status.success() {
-        let _ = fs::remove_file(&path);
-        bail!("pg_dump failed with status {status}");
-    }
-
-    backup_verify_path(&path)?;
-    let size = fs::metadata(&path)
-        .with_context(|| format!("failed to stat backup file {}", path.display()))?
-        .len();
-    println!("backup created: {} bytes={size}", path.display());
-    Ok(())
 }
 
 fn backup_list(config: &tjarvis_config::AppConfig) -> Result<()> {
@@ -936,7 +955,7 @@ fn backup_list(config: &tjarvis_config::AppConfig) -> Result<()> {
         .filter_map(|entry| {
             let path = entry.path();
             let metadata = entry.metadata().ok()?;
-            if metadata.is_file() {
+            if metadata.is_file() && path.extension().is_some_and(|ext| ext == "dump") {
                 Some((path, metadata.len(), metadata.modified().ok()))
             } else {
                 None
@@ -954,80 +973,6 @@ fn backup_list(config: &tjarvis_config::AppConfig) -> Result<()> {
         }
     }
 
-    Ok(())
-}
-
-fn backup_verify(file: &str) -> Result<()> {
-    let path = PathBuf::from(file);
-    backup_verify_path(&path)?;
-    println!("backup verified: {}", path.display());
-    Ok(())
-}
-
-fn backup_verify_path(path: &Path) -> Result<()> {
-    if !path.is_file() {
-        bail!("backup file does not exist: {}", path.display());
-    }
-
-    let status = ProcessCommand::new("docker")
-        .args([
-            "exec",
-            "-i",
-            "tjarvis-v3-postgres-1",
-            "pg_restore",
-            "--list",
-        ])
-        .stdin(Stdio::from(File::open(path).with_context(|| {
-            format!("failed to open backup file {}", path.display())
-        })?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .status()
-        .context("failed to start pg_restore verification through Docker")?;
-
-    if !status.success() {
-        bail!("pg_restore --list failed with status {status}");
-    }
-
-    Ok(())
-}
-
-fn backup_restore(file: &str, config: &tjarvis_config::AppConfig) -> Result<()> {
-    if config.env == "production" {
-        bail!("backup restore refuses to run in production");
-    }
-
-    let path = PathBuf::from(file);
-    backup_verify_path(&path)?;
-
-    let status = ProcessCommand::new("docker")
-        .args([
-            "exec",
-            "-i",
-            "tjarvis-v3-postgres-1",
-            "pg_restore",
-            "-U",
-            "tjarvis",
-            "-d",
-            "tjarvis",
-            "--clean",
-            "--if-exists",
-            "--no-owner",
-            "--no-privileges",
-        ])
-        .stdin(Stdio::from(File::open(&path).with_context(|| {
-            format!("failed to open backup file {}", path.display())
-        })?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .status()
-        .context("failed to start pg_restore through Docker")?;
-
-    if !status.success() {
-        bail!("pg_restore failed with status {status}");
-    }
-
-    println!("backup restored: {}", path.display());
     Ok(())
 }
 
@@ -1520,18 +1465,12 @@ async fn translation_live_smoke_readiness(
         blockers.push("clear Translation Mesh Doctor issues".to_owned());
     }
 
-    let requested_write_mode =
-        tjarvis_db::get_guild_setting(&pool, guild_id, RUNTIME_WRITE_MODE_SETTING).await?;
-    let requested_write_mode = requested_write_mode
-        .as_ref()
-        .and_then(|record| record.value.get("write_mode"))
-        .and_then(|value| value.as_str())
-        .unwrap_or("dry_run");
-    let requested_write_mode_label = requested_write_mode
-        .parse::<WriteMode>()
-        .map(|mode| mode.to_string())
-        .unwrap_or_else(|_| requested_write_mode.to_owned());
-    println!("guild_requested_write_mode: {requested_write_mode_label}");
+    let requested = requested_write_mode(&pool, guild_id).await?;
+    let guild_mode = requested
+        .as_deref()
+        .and_then(|value| value.parse::<WriteMode>().ok())
+        .unwrap_or_default();
+    println!("guild_requested_write_mode: {guild_mode}");
     if !config.write_mode.allows_live_writes() {
         blockers.push("set TJARVIS_WRITE_MODE=live and restart tjarvisd".to_owned());
     }
@@ -1549,8 +1488,16 @@ async fn translation_live_smoke_readiness(
         ),
     }
 
-    if requested_write_mode != "live" {
+    if !guild_mode.allows_live_writes() {
         blockers.push("run `/tjarvis live` in the V3 test server".to_owned());
+    }
+    for module in [
+        tjarvis_translation::MODULE_KEY,
+        tjarvis_webhooks::MODULE_KEY,
+    ] {
+        if !tjarvis_db::guild_allows_module(&pool, guild_id, module).await? {
+            blockers.push(format!("guild or {module} module is disabled"));
+        }
     }
 
     for warning in &warnings {
@@ -1973,7 +1920,12 @@ async fn ensure_webhook(
     actor_user_id: Option<&str>,
 ) -> Result<()> {
     let pool = tjarvis_db::connect(config.database_url.expose_secret()).await?;
-    let existing = if config.write_mode.allows_live_writes() {
+    let requested = requested_write_mode(&pool, guild_id).await?;
+    let live = config
+        .write_mode
+        .for_guild(requested.as_deref())
+        .allows_live_writes();
+    let existing = if live {
         tjarvis_db::get_active_webhook_for_channel(&pool, guild_id, channel_id).await?
     } else {
         tjarvis_db::get_latest_webhook_for_channel(&pool, guild_id, channel_id).await?
@@ -1982,12 +1934,7 @@ async fn ensure_webhook(
     let webhook_id = if let Some(webhook) = existing {
         println!(
             "webhook ensure: reusing id={} guild={} channel={} name={} status={} live_mode={}",
-            webhook.id,
-            webhook.guild_id,
-            webhook.channel_id,
-            webhook.name,
-            webhook.status,
-            config.write_mode.allows_live_writes()
+            webhook.id, webhook.guild_id, webhook.channel_id, webhook.name, webhook.status, live
         );
         webhook.id.to_string()
     } else {
@@ -2206,6 +2153,7 @@ async fn jobs(command: JobsCommand, config: &tjarvis_config::AppConfig) -> Resul
             }
         }
         JobsCommand::ScheduleAnnouncement {
+            dry_run,
             guild_id,
             channel_id,
             content,
@@ -2215,6 +2163,12 @@ async fn jobs(command: JobsCommand, config: &tjarvis_config::AppConfig) -> Resul
             let scheduled_for = DateTime::parse_from_rfc3339(&scheduled_for)
                 .context("scheduled-for must be an RFC3339 timestamp")?
                 .with_timezone(&Utc);
+            let requested = requested_write_mode(&pool, guild_id.trim()).await?;
+            let dry_run = dry_run
+                || !config
+                    .write_mode
+                    .for_guild(requested.as_deref())
+                    .allows_live_writes();
             let (announcement, job) = tjarvis_db::create_scheduled_announcement(
                 &pool,
                 tjarvis_db::NewScheduledAnnouncement {
@@ -2222,15 +2176,35 @@ async fn jobs(command: JobsCommand, config: &tjarvis_config::AppConfig) -> Resul
                     channel_id: channel_id.trim(),
                     content: serde_json::json!({ "content": content }),
                     scheduled_for,
+                    dry_run,
                     actor_user_id: actor_user_id.as_deref(),
                 },
             )
             .await?;
             println!(
-                "scheduled announcement queued: announcement={} job={} scheduled_for={}",
+                "scheduled announcement queued: announcement={} job={} scheduled_for={} dry_run={dry_run}",
                 announcement.id, job.id, announcement.scheduled_for
             );
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_guidance_does_not_treat_global_live_as_guild_consent() {
+        let mut config = tjarvis_config::AppConfig::from_source(|_| None).unwrap();
+        config.write_mode = WriteMode::Live;
+        let mut plan = tjarvis_discord::plan(&config);
+        plan.configured = true;
+        for request in [None, Some("invalid"), Some("dry_run")] {
+            let next = live_smoke_next_action(&config, &plan, 0, 2, 0, request);
+            assert!(next.contains("Test mode"));
+        }
+        let next = live_smoke_next_action(&config, &plan, 0, 2, 0, Some("live"));
+        assert!(next.contains("live-smoke-readiness"));
+    }
 }

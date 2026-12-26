@@ -7,8 +7,7 @@ import {
   signedOutAdminSession,
   type AdminSession,
 } from "@/lib/admin-auth";
-import { mockAdminOverview } from "@/lib/mock-admin-data";
-import { rustApiBaseCandidates } from "@/lib/rust-proxy";
+import { rustApiBaseUrl } from "@/lib/rust-proxy";
 
 export type AdminSearchParams = Record<string, string | string[] | undefined>;
 
@@ -30,61 +29,41 @@ export function adminRouteReturnTo(route: string[] = [], searchParams: AdminSear
   return normalizeAdminReturnTo(query ? `${path}?${query}` : path);
 }
 
-export async function getServerAdminSession(): Promise<AdminSession> {
-  const incomingHeaders = await headers();
-  const cookie = incomingHeaders.get("cookie");
-  const forwardedHost = incomingHeaders.get("x-forwarded-host") ?? incomingHeaders.get("host");
-  const forwardedProto = incomingHeaders.get("x-forwarded-proto");
-  const requestHeaders = new Headers({
-    accept: "application/json",
-  });
-  const candidates = rustApiBaseCandidates();
+// A backend outage is different from an explicit signed-out response. Never
+// bounce a valid session to login because the service is temporarily down.
+export async function getServerAdminSession(): Promise<AdminSession | null> {
+  const cookie = (await headers()).get("cookie");
+  if (!cookie) return signedOutAdminSession;
 
-  if (cookie) {
-    requestHeaders.set("cookie", cookie);
+  try {
+    const response = await fetch(new URL("admin/session", rustApiBaseUrl()), {
+      cache: "no-store",
+      headers: { accept: "application/json", cookie },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 401 || response.status === 403) return signedOutAdminSession;
+    if (!response.ok) return null;
+
+    const session = (await response.json()) as AdminSession;
+    if (session.authenticated === false) return signedOutAdminSession;
+    if (
+      session.authenticated !== true ||
+      typeof session.guild_id !== "string" ||
+      !session.guild_id ||
+      !session.user_id
+    ) return null;
+    return session;
+  } catch {
+    return null;
   }
-  if (forwardedHost) {
-    requestHeaders.set("x-forwarded-host", forwardedHost);
-  }
-  if (forwardedProto) {
-    requestHeaders.set("x-forwarded-proto", forwardedProto);
-  }
-
-  for (const base of candidates) {
-    try {
-      const target = new URL("admin/session", base);
-      const response = await fetch(target, {
-        cache: "no-store",
-        headers: requestHeaders,
-      });
-
-      if (!response.ok) {
-        if (
-          response.status === 404 ||
-          response.status === 405 ||
-          response.status === 500 ||
-          response.status >= 502
-        ) {
-          continue;
-        }
-        return signedOutAdminSession;
-      }
-
-      return (await response.json()) as AdminSession;
-    } catch {
-      continue;
-    }
-  }
-
-  return signedOutAdminSession;
 }
 
 export async function requireServerAdminSession(returnTo: string) {
   const session = await getServerAdminSession();
-
-  if (!session.authenticated) {
-    redirect(adminLoginPageHref(mockAdminOverview.guildId, returnTo));
+  if (session && !session.authenticated) {
+    const guildId = new URL(returnTo, "https://admin.invalid").searchParams.get("guild_id");
+    redirect(adminLoginPageHref(guildId || process.env.DISCORD_DEV_GUILD_ID || "", returnTo));
   }
-
   return session;
 }

@@ -1,6 +1,6 @@
 # Next Admin Frontend
 
-Status: scaffolded, server-hosted, and browser-verified on 2026-07-02.
+The V3 console uses Next.js for rendering and Rust for protected operations.
 
 ## Purpose
 
@@ -41,31 +41,17 @@ tsgo --noEmit -p tsconfig.json
 
 ## Backend Boundary
 
-The intended production boundary is:
+The browser calls the same-origin `/api/tjarvis/*` routes. Next forwards each request once to the configured Rust service. It preserves status codes, redirects and session cookies. A network failure after a write can mean the server committed the change. Re-read the resource before submitting again.
 
-```text
-Next.js admin UI on Vercel
-  -> REST through Rust Axum for data/actions
-  -> SSE or WebSocket through Rust Axum for live logs/events
-  -> Discord OAuth/session contract agreed before production promotion
+Configure the processes separately.
 
-Rust service
-  -> Axum API
-  -> Discord bot worker
-  -> Durable jobs
-  -> Database
-  -> Webhook and live-write safety gates
-```
+- On Next, `TJARVIS_RUST_BASE_URL` selects the Rust origin for auth and `TJARVIS_API_BASE_URL` can specify a separate API base. A trailing `/api` is optional. With neither value, Next uses `TJARVIS_BIND_ADDR` or the loopback Rust listener on port 8787. Keep both paths on the intended instance.
+- On Rust, `TJARVIS_ADMIN_FRONTEND_ORIGIN` can point to the private Next listener to forward console pages, nested studios and Next assets. Keep it distinct from the Rust listener. The Rust API remains authoritative.
+- Use `discord_rbac` for signed browser sessions. Next does not turn the private admin shared secret into a browser credential. See [the runbook](RUNBOOK.md#discord-admin-login-and-rbac) for login and role refresh.
 
-Set this environment variable when the Rust API contract is ready:
+An unavailable session service produces an unavailable screen. An explicitly signed-out user goes to login. A missing or inconsistent server response blocks sensitive controls. The dashboard never selects a sample guild on failure. Publishing reads the effective guild mode, confirms changes through Rust and refreshes after ambiguous replies. A Test click carries an explicit dry-run instruction, including when another browser recently armed Live.
 
-```bash
-TJARVIS_API_BASE_URL=http://100.72.197.69:8787/api/
-```
-
-On the Ubuntu host this still reaches the Rust daemon directly. From external tailnet clients, Tailscale Serve currently maps `100.72.197.69:8787` to the Next frontend for UI comparison.
-
-Without that variable, `/api/tjarvis/admin/overview` returns safe preview data so the UI can be designed and deployed as a preview without touching Discord.
+Overview tiles count reported checks. Activity and Analytics use up to 100 recent guild entries from `/api/logs?summary=true`. The summary excludes raw audit metadata and actor and target identifiers. The counts describe that window only. Delivery proof comes from the selected guild and module, with pending, failed and dry-run states kept separate.
 
 ## Local Commands
 
@@ -79,15 +65,16 @@ npm run typecheck:native
 npm run build
 ```
 
-Full local frontend gate:
+The full frontend gate builds Next before exercising the production route handlers against a loopback fixture.
 
 ```bash
 npm run check
+npm test
 ```
 
 ## Current UI Direction
 
-The implemented direction is now a TJARVIS owner console rather than a generic KPI dashboard:
+The TJARVIS owner console keeps these navigation and design conventions.
 
 - route-aware AdminShell for `/admin` plus catch-all `/admin/[...route]`
 - five primary areas: Overview, Modules, Automate, Activity, Settings
@@ -99,59 +86,12 @@ The implemented direction is now a TJARVIS owner console rather than a generic K
 - no external-builder or competitor-style labels in the frontend
 - footer remains `Created by TJX © 2026`
 
+Overview counts passed launch and module checks from Rust. A workflow score counts each reported destination once, even if multiple tasks open it. A destination with no matching report shows `No check` and stays out of the denominator. Studio headers display the check for that route. The overview displays the reported metric. Use the posting mode control and delivery receipts to confirm how a write ran.
+
 ## Browser QA
 
-Verified locally at:
+Follow the [isolated validation guide](ISOLATED_VALIDATION.md) for both test paths. The route tests in `npm test` pair a temporary production Next server with an in-memory API on loopback. The optional `--dashboard` check runs Chromium against the same compiled routes, the Rust router and worker, and a disposable PostgreSQL database. It also opens the Rust console directly and inspects its Test requests. Neither path needs an existing developer login, OAuth account or Discord connection.
 
-```text
-http://127.0.0.1:3090/admin
-```
+For visual review, check a narrow mobile viewport and the desktop sidebar. Include login redirects, publishing feedback, lost receipts and a guild change.
 
-Verified on the Ubuntu/Tailscale live comparison URL at:
-
-```text
-http://100.72.197.69:8787/admin
-```
-
-Server process state:
-
-```text
-Next production service: systemctl --user status tjarvis-admin-next.service
-Next internal bind:      127.0.0.1:3090
-External comparison URL: tailscale serve --tcp=8787 -> 127.0.0.1:3090
-Rust daemon:             still running as tjarvisd; no bot restart was performed
-Restore Rust admin URL:  tailscale serve --tcp=8787 off
-```
-
-Server dependency/tooling state:
-
-```text
-Node: v24.18.0 in /home/terry/.local
-npm: 11.16.0
-TypeScript native preview: @typescript/native-preview 7.0.0-dev.20260702.3
-Audit hygiene: npm audit --omit=dev reports 0 vulnerabilities
-```
-
-Local Browser QA covered `/admin`, `/admin/guide`, `/admin/modules`, `/admin/polls`, `/legal/privacy`, and `/legal/gdpr` at desktop `1440x900`, tablet `820x1180`, mobile `390x844`, and small mobile `320x740`.
-
-Results:
-
-- title: `TJARVIS V3 Admin`
-- no forbidden frontend wording from external-builder or old competitor labels
-- no horizontal overflow
-- desktop sidebar visible only on desktop
-- mobile app bar and bottom nav visible on admin routes below `900px`
-- 320px header hides the guild subtitle to prevent clipped text
-- publish-gate stack renders on `/admin`
-- legal pages render without admin chrome
-
-Server-hosted Browser QA on `http://100.72.197.69:8787/admin` passed after the Ubuntu deploy: `Server Console` rendered, Module Dock access was present, the publish-gate stack rendered, no forbidden wording appeared, and page-width overflow was `0`.
-
-## Remaining Work
-
-- Replace preview data with real Axum overview endpoints.
-- Decide whether Discord OAuth/session is owned by Next or proxied through Rust.
-- Add CSRF/CORS/cookie-domain rules before production promotion.
-- Add SSE or WebSocket live event stream from Rust.
-- Deploy a Vercel preview after env and repo ownership are confirmed.
-- Keep Rust SSR admin available until the Next frontend has authentication and live API parity.
+The July 2026 handover records earlier deployment and visual comparisons. A local build makes no assertion about a currently running host. Service routing, real OAuth, external provider behavior and live Discord delivery require separate authorized validation.

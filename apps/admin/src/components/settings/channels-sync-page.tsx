@@ -19,18 +19,13 @@ import { DiscordSessionButton } from "@/components/shell/discord-session";
 import {
   type AdminApiResult,
   type DiscordChannelRecord,
-  type DiscordChannelsPayload,
-  type DiscordRolesPayload,
-  getDiscordChannels,
-  getDiscordRoles,
+  discordChannelsQuery,
+  discordRolesQuery,
+  isMessageChannel,
   syncDiscordChannels,
 } from "@/lib/admin-api";
 
 import styles from "./settings-page.module.css";
-
-function touchesPath(queryKey: readonly unknown[], path: string) {
-  return queryKey.some((segment) => typeof segment === "string" && segment.includes(path));
-}
 
 function statusFromChannels(result: AdminApiResult<unknown> | undefined, fetching: boolean) {
   if (fetching && !result) {
@@ -62,15 +57,15 @@ function formatDate(value: string | null) {
   }
 }
 
-function channelSummary(channel: DiscordChannelRecord, isLiveReady: boolean) {
+function channelSummary(channel: DiscordChannelRecord) {
   if (!channel.bot_can_view) {
     return "Needs bot visibility";
   }
   if (!channel.bot_can_send_messages) {
     return "Can view only";
   }
-  if (isLiveReady) {
-    return "Ready for messages";
+  if (!isMessageChannel(channel)) {
+    return "Not a text destination";
   }
   if (channel.bot_can_manage_webhooks) {
     return "Messaging + webhooks";
@@ -88,40 +83,38 @@ export function ChannelsSyncPage({
   const queryClient = useQueryClient();
   const [search, setSearch] = React.useState("");
   const guildKey = overview.guildId;
-  const channelsPath = `discord/guilds/${guildKey}/channels`;
-  const rolesPath = `discord/guilds/${guildKey}/roles`;
-
-  const channelsQuery = useQuery({
-    queryKey: ["admin-channels-list", guildKey],
-    queryFn: () => getDiscordChannels(guildKey),
-    staleTime: 20_000,
-    retry: false,
-  });
-  const rolesQuery = useQuery({
-    queryKey: ["admin-roles-cache", guildKey],
-    queryFn: () => getDiscordRoles(guildKey),
-    staleTime: 30_000,
-    retry: false,
-  });
+  const channelOptions = discordChannelsQuery(guildKey);
+  const roleOptions = discordRolesQuery(guildKey);
+  const channelsQuery = useQuery(channelOptions);
+  const rolesQuery = useQuery(roleOptions);
+  const loading = channelsQuery.isFetching || rolesQuery.isFetching;
+  const cacheErrors = [
+    channelsQuery.data && !channelsQuery.data.ok && `Channels — ${channelsQuery.data.error}`,
+    rolesQuery.data && !rolesQuery.data.ok && `Roles — ${rolesQuery.data.error}`,
+  ].filter(Boolean);
 
   const syncMutation = useMutation({
     mutationFn: () => syncDiscordChannels(guildKey),
     onSuccess: async (result) => {
-      if (result.ok) {
+      if (result.ok && result.payload) {
+        const { channels, roles } = result.payload;
+        // Prevent an older GET from replacing the committed snapshot returned by the sync.
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["admin-channels-list", guildKey] }),
-          queryClient.invalidateQueries({ queryKey: ["admin-roles-cache", guildKey] }),
+          queryClient.cancelQueries({ queryKey: channelOptions.queryKey }),
+          queryClient.cancelQueries({ queryKey: roleOptions.queryKey }),
+        ]);
+        queryClient.setQueryData(channelOptions.queryKey, { ...result, payload: { channels } });
+        queryClient.setQueryData(roleOptions.queryKey, { ...result, payload: { roles } });
+        await Promise.all([
           queryClient.invalidateQueries({
             queryKey: ["admin-overview", overview.guildId],
           }),
           queryClient.invalidateQueries({
-            predicate: (query) => touchesPath(query.queryKey, channelsPath) || touchesPath(query.queryKey, rolesPath),
+            queryKey: ["studio-endpoint", `discord/guilds/${encodeURIComponent(guildKey)}/channels`],
           }),
         ]);
         ToastBridge.success("Discord cache synced", {
-          description: `${result.payload?.channels?.length ?? 0} channels and ${
-            result.payload?.roles?.length ?? 0
-          } roles were refreshed from Discord.`,
+          description: `${channels.length} channels and ${roles.length} roles were refreshed from Discord.`,
         });
       } else {
         ToastBridge.error("Discord cache sync failed", {
@@ -149,11 +142,11 @@ export function ChannelsSyncPage({
   }, [channels, search]);
 
   const sendableChannels = React.useMemo(
-    () => channels.filter((channel) => channel.bot_can_send_messages && channel.bot_can_view),
+    () => channels.filter(isMessageChannel),
     [channels]
   );
-  const webhookCapable = React.useMemo(
-    () => channels.filter((channel) => channel.webhook_exists),
+  const healthyWebhooks = React.useMemo(
+    () => channels.filter((channel) => channel.webhook_healthy),
     [channels]
   );
   const roles = React.useMemo(() => (rolesQuery.data?.ok ? rolesQuery.data.payload?.roles ?? [] : []), [rolesQuery.data]);
@@ -164,14 +157,11 @@ export function ChannelsSyncPage({
     return !latest || new Date(channel.last_synced_at) > new Date(latest) ? channel.last_synced_at : latest;
   }, null);
 
-  const syncStatus = statusFromChannels(syncMutation.data, syncMutation.isPending);
+  const syncResult = syncMutation.data;
+  const syncStatus = statusFromChannels(syncResult ?? channelsQuery.data, syncMutation.isPending || loading);
   const sessionStatus = session.authenticated ? "ready" : "needs-proof";
-  const canSync = session.authenticated && syncMutation.isPending === false;
-  const syncResult: AdminApiResult<DiscordChannelsPayload & DiscordRolesPayload> | null = syncMutation.data?.ok
-    ? { ok: true, status: syncMutation.data.status, payload: syncMutation.data.payload }
-    : syncMutation.data
-      ? { ok: false, status: syncMutation.data.status, payload: null, error: syncMutation.data.error }
-      : null;
+  const canSync = session.authenticated && session.guild_id === guildKey && !syncMutation.isPending
+    && channelsQuery.data?.ok && rolesQuery.data?.ok;
 
   return (
     <div className={styles.workspace}>
@@ -187,7 +177,7 @@ export function ChannelsSyncPage({
           </span>
           <span>
             <strong>{overview.guildName}</strong>
-            <small>{session.authenticated ? "Admin session required for sync" : "Session needed for sync"}</small>
+              <small>{session.authenticated ? "Channels and roles" : "Session needed for sync"}</small>
           </span>
           <StatusPill state={sessionStatus}>{session.authenticated ? "Session active" : "Sign in needed"}</StatusPill>
         </div>
@@ -202,31 +192,31 @@ export function ChannelsSyncPage({
           <CardContent className={styles.summary}>
             <span className={styles.summaryCell}>
               <b>Status</b>
-              <small>{syncMutation.isPending ? "Sync in progress" : syncStatus}</small>
+              <small>{syncMutation.isPending ? "Sync in progress" : cacheErrors.length ? "Cache unavailable" : syncStatus}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Synced channels</b>
-              <small>{channels.length}</small>
+              <small>{channelsQuery.data?.ok ? channels.length : "—"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Cached roles</b>
-              <small>{roles.length}</small>
+              <small>{rolesQuery.data?.ok ? roles.length : "—"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Last synced</b>
-              <small>{formatDate(syncedAt)}</small>
+              <small>{channelsQuery.data?.ok ? formatDate(syncedAt) : "—"}</small>
             </span>
           </CardContent>
           <CardFooter className={cn("home-card-actions", styles.actions)}>
-            <StatusPill state={syncStatus}>{channelsQuery.isFetching ? "Loading channels" : "Channels"} </StatusPill>
+            <StatusPill state={cacheErrors.length ? "blocked" : syncStatus}>{loading ? "Loading cache" : "Channels"}</StatusPill>
             <Button onClick={() => syncMutation.mutate()} disabled={!canSync}>
               <RefreshCwIcon data-icon="inline-start" />
               {syncMutation.isPending ? "Syncing..." : "Sync Discord Data"}
             </Button>
             <Button
               variant="outline"
-              onClick={() => channelsQuery.refetch()}
-              disabled={channelsQuery.isFetching || syncMutation.isPending}
+              onClick={() => void Promise.all([channelsQuery.refetch(), rolesQuery.refetch()])}
+              disabled={loading || syncMutation.isPending}
             >
               Refresh cached list
             </Button>
@@ -248,19 +238,19 @@ export function ChannelsSyncPage({
           <CardContent className={styles.summary}>
             <span className={styles.summaryCell}>
               <b>Send-capable</b>
-              <small>{sendableChannels.length}</small>
+              <small>{channelsQuery.data?.ok ? sendableChannels.length : "—"}</small>
             </span>
             <span className={styles.summaryCell}>
-              <b>Webhook-capable</b>
-              <small>{webhookCapable.length}</small>
+              <b>With healthy webhooks</b>
+              <small>{channelsQuery.data?.ok ? healthyWebhooks.length : "—"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Error rows</b>
-              <small>{channels.filter((channel) => Boolean(channel.last_error)).length}</small>
+              <small>{channelsQuery.data?.ok ? channels.filter((channel) => Boolean(channel.last_error)).length : "—"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Translation-enabled</b>
-              <small>{channels.filter((channel) => channel.translation_enabled).length}</small>
+              <small>{channelsQuery.data?.ok ? channels.filter((channel) => channel.translation_enabled).length : "—"}</small>
             </span>
           </CardContent>
         </Card>
@@ -302,8 +292,8 @@ export function ChannelsSyncPage({
                         </div>
                       </TableCell>
                       <TableCell>{channel.kind}</TableCell>
-                      <TableCell>{channelSummary(channel, channel.bot_can_view && channel.bot_can_send_messages)}</TableCell>
-                      <TableCell>{channel.webhook_exists ? "Exists" : "Missing"}</TableCell>
+                      <TableCell>{channelSummary(channel)}</TableCell>
+                      <TableCell>{channel.webhook_healthy ? "Healthy" : channel.webhook_exists ? "Needs review" : "Missing"}</TableCell>
                       <TableCell>{formatDate(channel.last_synced_at)}</TableCell>
                       <TableCell className="max-w-[160px] truncate">{channel.last_error || "—"}</TableCell>
                     </TableRow>
@@ -312,7 +302,10 @@ export function ChannelsSyncPage({
                   <TableRow>
                     <TableCell colSpan={6}>
                       <div className="py-4 text-sm text-muted-foreground">
-                        No cached channels yet. Run a sync to populate this list.
+                        {channelsQuery.isFetching ? "Loading channels…"
+                          : !channelsQuery.data?.ok ? "The channel list is unavailable."
+                          : channels.length ? "No matching channels. Try a broader search."
+                          : "No cached channels yet. Run a sync to populate this list."}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -320,10 +313,10 @@ export function ChannelsSyncPage({
               </TableBody>
             </Table>
           </CardContent>
-          {filteredChannels.length === 0 && !channelsQuery.isFetching && (
-            <Alert className={styles.emptyState} role={channelsQuery.data?.ok ? "status" : "alert"} variant="default">
-              <AlertTitle>No matching channels</AlertTitle>
-              <AlertDescription>Try a broader search term or resync Discord cache.</AlertDescription>
+          {cacheErrors.length > 0 && (
+            <Alert className={styles.emptyState} role="alert" variant="destructive">
+              <AlertTitle>Discord cache unavailable</AlertTitle>
+              <AlertDescription>{cacheErrors.join(" ")} Refresh the cached list to retry.</AlertDescription>
             </Alert>
           )}
         </Card>
@@ -354,15 +347,13 @@ export function ChannelsSyncPage({
         </CardFooter>
       </Card>
 
-      {(syncResult || syncMutation.isError) && (
+      {syncResult && (
         <Alert className={styles.saveAlert} role={syncResult?.ok === false ? "alert" : "status"} variant={syncResult?.ok === false ? "destructive" : "default"}>
           <AlertTitle>{syncResult?.ok === false ? "Sync failed" : "Sync status"}</AlertTitle>
           <AlertDescription>
             {syncResult?.ok === false
               ? syncResult.error ?? `HTTP ${syncResult.status}`
-              : syncMutation.data?.ok
-                ? "Discord cache refreshed and studio selectors invalidated."
-                : "Sync response is still pending."}
+              : `Discord cache refreshed with ${syncResult.payload?.channels.length} channels and ${syncResult.payload?.roles.length} roles.`}
           </AlertDescription>
         </Alert>
       )}

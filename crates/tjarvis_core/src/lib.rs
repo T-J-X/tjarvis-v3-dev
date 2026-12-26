@@ -27,6 +27,16 @@ impl WriteMode {
     pub const fn allows_live_writes(self) -> bool {
         matches!(self, Self::Live)
     }
+
+    /// Both the daemon and the guild must explicitly opt in to live writes.
+    pub fn for_guild(self, requested: Option<&str>) -> Self {
+        if !self.allows_live_writes() {
+            return Self::DryRun;
+        }
+        requested
+            .and_then(|value| value.parse::<Self>().ok())
+            .unwrap_or(Self::DryRun)
+    }
 }
 
 impl fmt::Display for WriteMode {
@@ -81,5 +91,17 @@ mod tests {
     fn write_mode_parses_aliases() {
         assert_eq!("dry-run".parse::<WriteMode>().unwrap(), WriteMode::DryRun);
         assert_eq!("live".parse::<WriteMode>().unwrap(), WriteMode::Live);
+    }
+
+    #[test]
+    fn guild_writes_require_both_global_and_guild_live_mode() {
+        for global in [WriteMode::DryRun, WriteMode::Live] {
+            for requested in [None, Some(""), Some("dry_run"), Some("invalid")] {
+                assert_eq!(global.for_guild(requested), WriteMode::DryRun);
+            }
+            for requested in ["live", " LIVE "] {
+                assert_eq!(global.for_guild(Some(requested)), global);
+            }
+        }
     }
 }

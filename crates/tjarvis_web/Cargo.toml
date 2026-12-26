@@ -44,3 +44,6 @@ tower-http.workspace = true
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tjarvis_jobs = { path = "../tjarvis_jobs" }

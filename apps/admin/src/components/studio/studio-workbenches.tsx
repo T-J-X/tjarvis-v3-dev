@@ -1,7 +1,9 @@
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import type { MissionStudio } from "@/components/data/modules-data";
-import { StatusIcon, StatusPill, statusLabel } from "@/components/shared/status";
+import { routeCheck } from "@/components/console/overview-readiness";
+import { usePublishingStatus } from "@/components/shared/api-health-provider";
+import { StatusIcon, StatusPill, toReadiness } from "@/components/shared/status";
 import {
   CommandsPreview,
   CommandsProof,
@@ -124,6 +126,8 @@ function StudioBuilderWorkspace({
   overview: AdminOverview;
   session: AdminSession;
 }) {
+  const signedIn = session.authenticated && session.guild_id === overview.guildId;
+  const publishing = usePublishingStatus();
   return (
     <div className="studio-builder-workspace">
       <section className="studio-builder-panel">
@@ -133,8 +137,8 @@ function StudioBuilderWorkspace({
             <h3>{studio.title}</h3>
             <p>{studio.summary}</p>
           </div>
-          <StatusPill state={session.authenticated ? "ready" : "needs-proof"}>
-            {session.authenticated ? "Owner session" : "Login needed"}
+          <StatusPill state={signedIn ? "ready" : "needs-proof"}>
+            {signedIn ? "Signed in" : "Login needed"}
           </StatusPill>
         </div>
         <div className="studio-builder-grid">
@@ -142,7 +146,7 @@ function StudioBuilderWorkspace({
             <article className="studio-builder-card" key={tool}>
               <span>{String(index + 1).padStart(2, "0")}</span>
               <strong>{tool}</strong>
-              <small>Backed by this studio&apos;s Rust endpoint proof and guarded by {overview.writeMode === "live" ? "Live Discord" : "Test mode"}.</small>
+              <small>{publishing.label}</small>
             </article>
           ))}
         </div>
@@ -155,14 +159,14 @@ function StudioBuilderWorkspace({
             <h3>Live/Test posture</h3>
             <p>{studio.proof}</p>
           </div>
-          <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
-            {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
+          <StatusPill state={publishing.state} title={publishing.detail}>
+            {publishing.label}
           </StatusPill>
         </div>
         <div className="studio-builder-steps">
           {studio.stages.map((stage, index) => (
             <span key={stage}>
-              <StatusIcon state={index < 2 ? "ready" : studio.status} />
+              <StatusIcon state={index < 2 ? "planning" : "needs-proof"} />
               <b>{stage}</b>
               <small>{index < 2 ? "Ready to inspect" : "Use Rust proof before live output"}</small>
             </span>
@@ -205,21 +209,27 @@ function StudioBuilderProof({
   overview: AdminOverview;
   session: AdminSession;
 }) {
+  const signedIn = session.authenticated && session.guild_id === overview.guildId;
+  const publishing = usePublishingStatus();
+  const check = routeCheck(overview, studio.href);
   const rows = [
     {
       label: "Admin session",
-      detail: session.authenticated ? `${session.username ?? "Discord user"} can use this builder.` : "Discord login is required.",
-      state: session.authenticated ? "ready" : "needs-proof",
+      detail: signedIn ? `${session.username ?? "Discord user"} can use this builder.` : "Discord login is required.",
+      state: signedIn ? "ready" : "needs-proof",
+      badge: signedIn ? "Signed in" : "Login needed",
     },
     {
       label: "Write mode",
-      detail: overview.writeMode === "live" ? "Live Discord is armed; require proof before posting." : "Test mode is active.",
-      state: overview.writeMode === "live" ? "ready" : "test-mode",
+      detail: publishing.detail,
+      state: publishing.state,
+      badge: publishing.label,
     },
     {
       label: "Studio status",
-      detail: studio.proof,
-      state: studio.status,
+      detail: check?.detail || studio.proof,
+      state: check ? toReadiness(check.state) : "planning",
+      badge: check?.label ?? "No check",
     },
   ] as const;
 
@@ -232,7 +242,7 @@ function StudioBuilderProof({
             <strong>{row.label}</strong>
             <p>{row.detail}</p>
           </div>
-          <StatusPill state={row.state}>{statusLabel(row.state)}</StatusPill>
+          <StatusPill state={row.state}>{row.badge}</StatusPill>
         </article>
       ))}
     </div>

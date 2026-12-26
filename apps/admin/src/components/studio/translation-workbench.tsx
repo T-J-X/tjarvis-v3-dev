@@ -17,6 +17,12 @@ import {
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordChannelRecord,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 import type { AdminOverview } from "@/lib/admin-types";
@@ -48,38 +54,30 @@ import {
   type MeshRouteState,
   type ProofItem,
 } from "@/components/dashboard/dashboard-kit";
+import {
+  channelChoices,
+  doctorCheck,
+  groupTestRecorded,
+  linkCheck,
+  meshState,
+  mirrorCheck,
+  providerCheck,
+  routeState,
+  routeTestRecorded,
+  validGroupTargets,
+  type MeshDoctor,
+  type MessageLinks,
+  type ProviderHealth,
+  type ReactionMirrors,
+  type TestReceipt,
+} from "./translation-health";
 
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
 
 type ActionNotice = {
   state: ReadinessState;
   title: string;
   detail: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  translation_language_code: string | null;
-  translation_enabled: boolean;
-  translation_mesh_count: number;
-  single_route_count: number;
-  last_error: string | null;
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
 };
 
 type TranslationRouteRecord = {
@@ -94,6 +92,7 @@ type TranslationRouteRecord = {
 };
 
 type TranslationGroupChannel = {
+  group_id: string;
   channel_id: string;
   language: string;
   webhook_id: string | null;
@@ -102,6 +101,7 @@ type TranslationGroupChannel = {
 type TranslationGroupBundle = {
   group: {
     id: string;
+    guild_id: string;
     name: string;
     enabled: boolean;
   };
@@ -116,51 +116,12 @@ type TranslationRoutesPayload = {
   routes?: TranslationRouteRecord[];
 };
 
-type TranslationRouteTestPayload = {
-  delivery_id?: string;
-  delivery_ids?: string[];
-  dry_run?: boolean;
-  plans?: Array<{
-    source_channel_id: string;
-    target_channel_id: string;
-    source_language: string;
-    target_language: string;
-  }>;
-};
-
 type ManualTranslationTestPayload = {
   source_language: string;
   target_language: string;
   input_chars: number;
   output_chars: number;
   translated_text: string;
-};
-
-type TranslationDoctorPayload = {
-  status?: "ok" | "warning" | "blocked";
-  issues?: Array<{
-    channel_id: string;
-    status: "warning" | "blocked";
-    issue: string;
-    fix: string;
-  }>;
-};
-
-type ProviderHealthPayload = {
-  provider?: string;
-  status?: string;
-  latency_ms?: number;
-  error?: string | null;
-  supported_languages?: Array<{
-    code: string;
-    name: string;
-    targets?: string[];
-  }>;
-};
-
-type ReceiptPayload = {
-  links?: unknown[];
-  mirrors?: unknown[];
 };
 
 const fallbackLanguages = ["en", "fr", "de"];
@@ -182,7 +143,7 @@ export function TranslationMeshWorkbench({
 }) {
   const queryClient = useQueryClient();
   const mesh = useTranslationMeshData(overview.guildId);
-  const canWrite = session.authenticated;
+  const canWrite = session.authenticated && session.guild_id === overview.guildId;
   const languageOptions = mesh.languageOptions;
   const [sourceChannelId, setSourceChannelId] = useState("");
   const [targetChannelId, setTargetChannelId] = useState("");
@@ -195,8 +156,9 @@ export function TranslationMeshWorkbench({
   const [activeMeshPageIndex, setActiveMeshPageIndex] = useState(0);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
-  const routeSourceChannelId = safeChannelId(sourceChannelId, mesh.channelOptions, 0);
-  const routeTargetChannelId = safeChannelId(targetChannelId, mesh.channelOptions, 1, routeSourceChannelId);
+  const [routeSourceChannelId, routeTargetChannelId] = channelChoices(
+    [sourceChannelId, targetChannelId], mesh.channelOptions.map((row) => row.channel_id)
+  );
   const safeSourceLanguage = safeLanguage(sourceLanguage, languageOptions, "en");
   const safeTargetLanguage = safeLanguage(targetLanguage, languageOptions, "fr", safeSourceLanguage);
   const resolvedGroupRows = useMemo(
@@ -205,16 +167,23 @@ export function TranslationMeshWorkbench({
   );
   const groupChannels = useMemo(() => meshChannelsFromRows(resolvedGroupRows), [resolvedGroupRows]);
   const isEditingGroup = Boolean(editingGroupId);
+  const activeState = routeState(overview.writeMode, mesh.providerState, mesh.doctorState);
+  const health = meshState(
+    [mesh.providerState, mesh.doctorState, mesh.channelsState, mesh.groupsState, mesh.routesState],
+    mesh.groups.some((item) => item.group.enabled) || mesh.routes.some((route) => route.enabled),
+    overview.writeMode
+  );
   const meshMap = useMemo(
-    () => buildTranslationMeshMap(mesh.groups, mesh.routes, resolvedGroupRows, mesh.channelOptions),
-    [mesh.groups, mesh.routes, mesh.channelOptions, resolvedGroupRows]
+    () => buildTranslationMeshMap(mesh.groups, mesh.routes, resolvedGroupRows, mesh.channelOptions, activeState),
+    [mesh.groups, mesh.routes, mesh.channelOptions, resolvedGroupRows, activeState]
   );
 
   async function refreshTranslation() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["translation-mesh-workbench"] }),
       queryClient.invalidateQueries({ queryKey: ["studio-endpoint"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: discordChannelsQuery(overview.guildId).queryKey }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
@@ -258,7 +227,7 @@ export function TranslationMeshWorkbench({
 
   const createRoute = useMutation({
     mutationFn: () =>
-      requestTranslationApi<TranslationRouteRecord>("translation/routes", {
+      fetchAdminApi<TranslationRouteRecord>("translation/routes", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -282,7 +251,7 @@ export function TranslationMeshWorkbench({
 
   const patchRoute = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      requestTranslationApi<TranslationRouteRecord>(`translation/routes/${encodeURIComponent(id)}`, {
+      fetchAdminApi<TranslationRouteRecord>(`translation/routes/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -302,7 +271,7 @@ export function TranslationMeshWorkbench({
 
   const deleteRoute = useMutation({
     mutationFn: (id: string) =>
-      requestTranslationApi<TranslationRouteRecord>(`translation/routes/${encodeURIComponent(id)}`, {
+      fetchAdminApi<TranslationRouteRecord>(`translation/routes/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
     onSuccess: async (result) => {
@@ -317,19 +286,17 @@ export function TranslationMeshWorkbench({
 
   const testRoute = useMutation({
     mutationFn: (id: string) =>
-      requestTranslationApi<TranslationRouteTestPayload>(`translation/routes/${encodeURIComponent(id)}/test`, {
+      fetchAdminApi<TestReceipt>(`translation/routes/${encodeURIComponent(id)}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(actorPayload()),
-      }),
+      }, routeTestRecorded),
     onSuccess: async (result) => {
       const routeId = testRoute.variables;
       if (typeof routeId === "string") {
         setActiveMeshRouteId(routeId);
       }
-      report("Route test mode queued", result, (payload) =>
-        payload?.delivery_id ? `Test mode delivery ${payload.delivery_id} was recorded.` : "Rust recorded the route test."
-      );
+      report("Route test", result, () => "One test delivery recorded. No Discord message was sent.");
       if (result.ok) {
         await refreshTranslation();
       }
@@ -338,7 +305,7 @@ export function TranslationMeshWorkbench({
 
   const createGroup = useMutation({
     mutationFn: () =>
-      requestTranslationApi<TranslationGroupBundle>("translation/groups", {
+      fetchAdminApi<TranslationGroupBundle>("translation/groups", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -360,7 +327,7 @@ export function TranslationMeshWorkbench({
 
   const updateGroup = useMutation({
     mutationFn: () =>
-      requestTranslationApi<TranslationGroupBundle>(`translation/groups/${encodeURIComponent(editingGroupId ?? "")}`, {
+      fetchAdminApi<TranslationGroupBundle>(`translation/groups/${encodeURIComponent(editingGroupId ?? "")}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -382,7 +349,7 @@ export function TranslationMeshWorkbench({
 
   const patchGroup = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      requestTranslationApi<TranslationGroupBundle["group"]>(`translation/groups/${encodeURIComponent(id)}`, {
+      fetchAdminApi<TranslationGroupBundle["group"]>(`translation/groups/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -402,7 +369,7 @@ export function TranslationMeshWorkbench({
 
   const deleteGroup = useMutation({
     mutationFn: (id: string) =>
-      requestTranslationApi<TranslationGroupBundle["group"]>(`translation/groups/${encodeURIComponent(id)}`, {
+      fetchAdminApi<TranslationGroupBundle["group"]>(`translation/groups/${encodeURIComponent(id)}`, {
         method: "DELETE",
       }),
     onSuccess: async (result) => {
@@ -417,22 +384,22 @@ export function TranslationMeshWorkbench({
 
   const testGroup = useMutation({
     mutationFn: (group: TranslationGroupBundle) =>
-      requestTranslationApi<TranslationRouteTestPayload>(`translation/groups/${encodeURIComponent(group.group.id)}/test`, {
+      fetchAdminApi<TestReceipt>(`translation/groups/${encodeURIComponent(group.group.id)}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           source_channel_id: group.channels[0]?.channel_id,
           ...actorPayload(),
         }),
-      }),
+      }, groupTestRecorded),
     onSuccess: async (result) => {
       const group = testGroup.variables;
       if (group?.group.id) {
         setActiveMeshRouteId(`group-${group.group.id}-${group.channels[0]?.channel_id}-${group.channels[1]?.channel_id}`);
       }
-      report("Mesh test mode queued", result, (payload) => {
-        const count = payload?.delivery_ids?.length ?? payload?.plans?.length ?? 0;
-        return `${count} test mode fanout delivery record(s) were created.`;
+      report("Mesh test", result, (payload) => {
+        const count = payload?.delivery_ids?.length ?? 0;
+        return `${count} test ${count === 1 ? "delivery" : "deliveries"} recorded. No Discord messages were sent.`;
       });
       if (result.ok) {
         await refreshTranslation();
@@ -452,10 +419,9 @@ export function TranslationMeshWorkbench({
     testGroup.isPending;
   const canCreateRoute =
     canWrite && !busy && Boolean(routeSourceChannelId && routeTargetChannelId && routeSourceChannelId !== routeTargetChannelId);
-  const canCreateGroup =
-    canWrite &&
-    !busy &&
-    Boolean(groupName.trim() && groupChannels.length >= 2 && hasUniqueChannels(groupChannels) && (!isEditingGroup || editingGroupId));
+  const targetsReady = validGroupTargets(groupRows.length, groupChannels);
+  const groupAvailable = !isEditingGroup || mesh.groups.some((item) => item.group.id === editingGroupId);
+  const canCreateGroup = canWrite && !busy && Boolean(groupName.trim()) && targetsReady && groupAvailable;
 
   return (
     <div className={styles.studioFlowLayout} data-testid="translation-workbench">
@@ -463,12 +429,12 @@ export function TranslationMeshWorkbench({
         <GlassPanel
           title="Translation Mesh"
           description="Build one translation map across Discord channels."
-          state={mesh.routesState}
+          state={health}
         >
           <div className={styles.statGrid}>
             <MetricTile label="Provider" value={mesh.providerLabel} state={mesh.providerState} />
-            <MetricTile label="Mesh mode" value={overview.writeMode === "live" ? "Live" : "Dry-run / Test"} state={overview.writeMode === "live" ? "ready" : "test-mode"} />
-            <MetricTile label="Single routes" value={String(mesh.routes.length)} state={mesh.routesState} />
+            <MetricTile label="Mesh mode" value={overview.writeMode === "live" ? "Live armed" : "Dry-run / Test"} state={health} />
+            <MetricTile label="Single routes" value={mesh.routesState === "ready" ? String(mesh.routes.length) : "—"} state={mesh.routesState} />
           </div>
         </GlassPanel>
 
@@ -479,7 +445,9 @@ export function TranslationMeshWorkbench({
               <FieldDescription>
                 Creates a one-way Rust translation route. New routes start paused so you can run a test mode check first.
               </FieldDescription>
-              <FieldGroup className={styles.formGrid}>
+              {/* These two channel grids have fixed layouts. FieldGroup adds an inline-size
+                  container which can collapse in Chromium when the warning appears. */}
+              <div className={styles.formGrid}>
                 <Field>
                   <FieldLabel>Source channel</FieldLabel>
                   <ChannelSelect channels={mesh.channelOptions} value={routeSourceChannelId} onValueChange={setSourceChannelId} />
@@ -496,7 +464,10 @@ export function TranslationMeshWorkbench({
                   <FieldLabel>Target language</FieldLabel>
                   <LanguageSelect languages={languageOptions} value={safeTargetLanguage} onValueChange={setTargetLanguage} />
                 </Field>
-              </FieldGroup>
+              </div>
+              {(sourceChannelId && !routeSourceChannelId) || (targetChannelId && !routeTargetChannelId) ? (
+                <FieldDescription role="alert">A selected channel is unavailable. Choose a replacement to create this route.</FieldDescription>
+              ) : null}
               <div className={styles.buttonRow}>
                 <Button type="button" disabled={!canCreateRoute} onClick={() => createRoute.mutate()}>
                   <PlusIcon data-icon="inline-start" />
@@ -516,7 +487,7 @@ export function TranslationMeshWorkbench({
                   <Input id="translation-group-name" value={groupName} onChange={(event) => setGroupName(event.target.value)} />
                 </Field>
               </FieldGroup>
-              <FieldGroup className={styles.meshChannelEditor}>
+              <div className={styles.meshChannelEditor}>
                 {resolvedGroupRows.map((row, index) => (
                   <div className={styles.meshChannelDraft} key={row.key}>
                     <Field>
@@ -547,7 +518,12 @@ export function TranslationMeshWorkbench({
                     </Button>
                   </div>
                 ))}
-              </FieldGroup>
+              </div>
+              {!groupAvailable ? (
+                <FieldDescription role="alert">The saved mesh is unavailable. Refresh before editing it.</FieldDescription>
+              ) : !targetsReady && (isEditingGroup || groupRows.some((row) => row.channelId)) ? (
+                <FieldDescription role="alert">Select a different available channel for each row or remove the unavailable row.</FieldDescription>
+              ) : null}
               <div className={styles.buttonRow}>
                 <Button type="button" variant="outline" disabled={busy || mesh.channelOptions.length <= resolvedGroupRows.length} onClick={addGroupRow}>
                   <PlusIcon data-icon="inline-start" />
@@ -645,8 +621,8 @@ export function TranslationMeshWorkbench({
                 <EmptyMedia variant="icon">
                   <AlertTriangleIcon />
                 </EmptyMedia>
-                <EmptyTitle>No translation routes yet</EmptyTitle>
-                <EmptyDescription>Create a route above, then run a Rust test mode delivery test.</EmptyDescription>
+                <EmptyTitle>{mesh.routesState === "ready" ? "No translation routes yet" : "Translation routes unavailable"}</EmptyTitle>
+                <EmptyDescription>{mesh.routesState === "ready" ? "Create a route above to test delivery." : mesh.routesStatusLabel}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           )}
@@ -723,8 +699,8 @@ export function TranslationMeshWorkbench({
                 <EmptyMedia variant="icon">
                   <LanguagesIcon />
                 </EmptyMedia>
-                <EmptyTitle>No linked meshes yet</EmptyTitle>
-                <EmptyDescription>Create a mesh group above to record a real Rust fanout configuration.</EmptyDescription>
+                <EmptyTitle>{mesh.groupsState === "ready" ? "No linked meshes yet" : "Linked meshes unavailable"}</EmptyTitle>
+                <EmptyDescription>{mesh.groupsState === "ready" ? "Create a mesh group above to link channels." : mesh.groupsStatusLabel}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           )}
@@ -734,12 +710,12 @@ export function TranslationMeshWorkbench({
       <aside className={styles.studioRail}>
         <LiveDiscordCard
           title="Translation state"
-          detail="Routes stay in test mode or paused until the owner explicitly enables them."
-          state={mesh.routesState}
+          detail="Route and mesh tests record a dry run. Live delivery also requires an enabled route and a healthy posting channel."
+          state={health}
           indicators={[
-            { label: mesh.providerLabel, state: mesh.providerState },
-            { label: mesh.groupsStatusLabel, state: mesh.groupsState },
-            { label: mesh.routesStatusLabel, state: mesh.routesState },
+            { id: "provider", label: mesh.providerLabel, state: mesh.providerState },
+            { id: "meshes", label: `Meshes · ${mesh.groupsStatusLabel}`, state: mesh.groupsState },
+            { id: "routes", label: `Routes · ${mesh.routesStatusLabel}`, state: mesh.routesState },
           ]}
         />
         
@@ -747,8 +723,8 @@ export function TranslationMeshWorkbench({
           <ProofChecklist
             items={[
               {
-                label: "Owner session",
-                detail: canWrite ? "Signed owner session can create routes and queue tests." : "Sign in before write controls unlock.",
+                label: "Admin session",
+                detail: canWrite ? "Signed in for this server." : "Sign in for this server before editing routes.",
                 state: canWrite ? "ready" : "needs-proof",
               },
               {
@@ -796,34 +772,27 @@ export function TranslationMeshPreview({
   const [message, setMessage] = useState("Welcome to the test mesh. Reply in your language and TJARVIS will fan it out.");
   const [sourceLanguage, setSourceLanguage] = useState("en");
   const [targetLanguage, setTargetLanguage] = useState("fr");
-  const [notice, setNotice] = useState<ActionNotice | null>(null);
-  const [translatedText, setTranslatedText] = useState("");
   const safeSource = safeLanguage(sourceLanguage, mesh.languageOptions, "en");
   const safeTarget = safeLanguage(targetLanguage, mesh.languageOptions, "fr", safeSource);
 
+  const signedIn = session.authenticated && session.guild_id === overview.guildId;
+  const draft = { guild_id: overview.guildId, source_language: safeSource, target_language: safeTarget, text: message };
   const manualTest = useMutation({
-    mutationFn: () =>
-      requestTranslationApi<ManualTranslationTestPayload>("translation/test", {
+    mutationFn: (request: typeof draft) =>
+      fetchAdminApi<ManualTranslationTestPayload>("translation/test", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          source_language: safeSource,
-          target_language: safeTarget,
-          text: message,
-        }),
-      }),
-    onSuccess: (result) => {
-      setNotice(
-        noticeFromResult("Translation test complete", result, (payload) => {
-          const text = payload?.translated_text ?? "";
-          setTranslatedText(text);
-          return text
-            ? `${payload?.input_chars ?? 0} input chars translated to ${payload?.output_chars ?? 0} output chars.`
-            : "Rust completed the translation test.";
-        })
-      );
-    },
+        body: JSON.stringify(request),
+      }, (payload) => payload.source_language === request.source_language && payload.target_language === request.target_language
+        && typeof payload.translated_text === "string" && !!payload.translated_text.trim()
+        && payload.input_chars === [...request.text].length && payload.output_chars === [...payload.translated_text].length),
   });
+  const submitted = manualTest.variables;
+  const result = signedIn && submitted?.guild_id === draft.guild_id && submitted.text === message
+    && submitted.source_language === safeSource && submitted.target_language === safeTarget ? manualTest.data : null;
+  const translatedText = result?.payload?.translated_text;
+  const notice = result && noticeFromResult("Translation test", result, (payload) =>
+    `${payload?.input_chars} input characters translated to ${payload?.output_chars} output characters.`);
 
   return (
     <div className={cn(styles.previewPanel, styles.translationPreviewPanel)} data-testid="translation-preview-panel">
@@ -858,7 +827,7 @@ export function TranslationMeshPreview({
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
-            <Button type="button" disabled={!session.authenticated || manualTest.isPending || !message.trim()} onClick={() => manualTest.mutate()}>
+            <Button type="button" disabled={!signedIn || manualTest.isPending || !message.trim()} onClick={() => manualTest.mutate(draft)}>
               <SendIcon data-icon="inline-start" />
               Run Rust test
             </Button>
@@ -901,13 +870,14 @@ export function TranslationMeshProof({
 }) {
   const mesh = useTranslationMeshData(overview.guildId);
 
+  const signedIn = session.authenticated && session.guild_id === overview.guildId;
   const proofRows = [
     {
       label: "Admin session",
-      detail: session.authenticated
+      detail: signedIn
         ? `${session.username ?? "Discord user"} can run Rust translation writes.`
         : "Discord login is required before write controls are enabled.",
-      state: session.authenticated ? "ready" : "needs-proof",
+      state: signedIn ? "ready" : "needs-proof",
     },
     {
       label: "Provider health",
@@ -960,7 +930,8 @@ function buildTranslationMeshMap(
   groups: TranslationGroupBundle[],
   routes: TranslationRouteRecord[],
   draftRows: MeshChannelDraft[],
-  channels: DiscordChannelRecord[]
+  channels: DiscordChannelRecord[],
+  activeState: MeshRouteState
 ): Array<{ id: string; title: string; nodes: MeshNode[]; routes: MeshRoute[] }> {
   const meshes: Array<{ id: string; title: string; nodes: MeshNode[]; routes: MeshRoute[] }> = [];
 
@@ -972,23 +943,23 @@ function buildTranslationMeshMap(
       addNode(nodeMap, {
         id: route.source_channel_id,
         label: channelNameForId(channels, route.source_channel_id),
-        detail: route.webhook_id ? "Webhook ready" : "Webhook proof needed",
+        detail: route.webhook_id ? "Webhook configured" : "Webhook proof needed",
         language: route.source_language,
-        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+        state: route.enabled ? (route.webhook_id ? activeState : "needs-proof") : "paused",
       });
       addNode(nodeMap, {
         id: route.target_channel_id,
         label: channelNameForId(channels, route.target_channel_id),
-        detail: route.webhook_id ? "Receives translated posts" : "Webhook proof needed",
+        detail: route.webhook_id ? "Configured destination" : "Webhook proof needed",
         language: route.target_language,
-        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+        state: route.enabled ? (route.webhook_id ? activeState : "needs-proof") : "paused",
       });
       mapRoutes.push({
         id: route.id,
         from: route.source_channel_id,
         to: route.target_channel_id,
         label: `${languageLabel(route.source_language)} -> ${languageLabel(route.target_language)}`,
-        state: route.enabled ? (route.webhook_id ? "live" : "needs-proof") : "paused",
+        state: route.enabled ? (route.webhook_id ? activeState : "needs-proof") : "paused",
       });
     }
     meshes.push({
@@ -1009,7 +980,7 @@ function buildTranslationMeshMap(
         label: channelNameForId(channels, channel.channel_id),
         detail: bundle.group.name,
         language: channel.language,
-        state: bundle.group.enabled ? (channel.webhook_id ? "live" : "needs-proof") : "paused",
+        state: bundle.group.enabled ? (channel.webhook_id ? activeState : "needs-proof") : "paused",
       });
     }
     for (let sourceIndex = 0; sourceIndex < bundle.channels.length; sourceIndex += 1) {
@@ -1022,7 +993,7 @@ function buildTranslationMeshMap(
           from: source.channel_id,
           to: target.channel_id,
           label: `${languageLabel(source.language)} <-> ${languageLabel(target.language)}`,
-          state: bundle.group.enabled ? (ready ? "live" : "needs-proof") : "paused",
+          state: bundle.group.enabled ? (ready ? activeState : "needs-proof") : "paused",
         });
       }
     }
@@ -1132,9 +1103,9 @@ function ChannelSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
-          {channels.length === 0 ? (
+          {!value ? (
             <SelectItem value={noChannelValue} disabled>
-              No cached channels
+              {channels.length ? "Select channel" : "No cached channels"}
             </SelectItem>
           ) : null}
           {channels.map((channel) => (
@@ -1190,13 +1161,24 @@ function LanguageSelect({
 
 function useTranslationMeshData(guildId: string) {
   const guild = encodeURIComponent(guildId);
-  const groupsQuery = useTranslationQuery<TranslationGroupsPayload>(`translation/groups?guild_id=${guild}`);
-  const routesQuery = useTranslationQuery<TranslationRoutesPayload>(`translation/routes?guild_id=${guild}`);
-  const channelsQuery = useTranslationQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const providerQuery = useTranslationQuery<ProviderHealthPayload>("translation/provider/health");
-  const doctorQuery = useTranslationQuery<TranslationDoctorPayload>(`translation/mesh/doctor?guild_id=${guild}`);
-  const messageLinksQuery = useTranslationQuery<ReceiptPayload>(`translation/message-links?guild_id=${guild}&limit=10`);
-  const reactionMirrorsQuery = useTranslationQuery<ReceiptPayload>(`translation/reaction-mirrors?guild_id=${guild}&limit=10`);
+  const groupsQuery = useTranslationQuery<TranslationGroupsPayload>(`translation/groups?guild_id=${guild}`, ({ groups }) =>
+    Array.isArray(groups) && groups.every((item) => item?.group?.guild_id === guildId && !!item.group.id
+      && typeof item.group.name === "string" && typeof item.group.enabled === "boolean"
+      && Array.isArray(item.channels) && item.channels.every((row) => row?.group_id === item.group.id
+        && typeof row.channel_id === "string" && !!row.channel_id && typeof row.language === "string" && !!row.language)));
+  const routesQuery = useTranslationQuery<TranslationRoutesPayload>(`translation/routes?guild_id=${guild}`, ({ routes }) =>
+    Array.isArray(routes) && routes.every((route) => route?.guild_id === guildId && !!route.id && typeof route.enabled === "boolean"
+      && typeof route.source_channel_id === "string" && typeof route.target_channel_id === "string"
+      && typeof route.source_language === "string" && typeof route.target_language === "string"));
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const providerQuery = useTranslationQuery<ProviderHealth>("translation/provider/health");
+  const doctorQuery = useTranslationQuery<MeshDoctor>(`translation/mesh/doctor?guild_id=${guild}`);
+  const messageLinksQuery = useTranslationQuery<MessageLinks>(`translation/message-links?guild_id=${guild}&limit=10`);
+  const reactionMirrorsQuery = useTranslationQuery<ReactionMirrors>(`translation/reaction-mirrors?guild_id=${guild}&limit=10`);
+  const provider = providerCheck(providerQuery.data);
+  const doctor = doctorCheck(doctorQuery.data, guildId);
+  const links = linkCheck(messageLinksQuery.data, guildId);
+  const mirrors = mirrorCheck(reactionMirrorsQuery.data, guildId);
 
   const groups = useMemo(
     () => (groupsQuery.data?.ok ? groupsQuery.data.payload?.groups ?? [] : []),
@@ -1229,25 +1211,22 @@ function useTranslationMeshData(guildId: string) {
       languages.add(route.source_language);
       languages.add(route.target_language);
     }
-    for (const language of providerQuery.data?.payload?.supported_languages ?? []) {
-      languages.add(language.code);
+    if (provider.state === "ready") {
+      for (const language of providerQuery.data?.payload?.supported_languages ?? []) {
+        languages.add(language.code);
+      }
     }
     for (const language of fallbackLanguages) {
       languages.add(language);
     }
     return Array.from(languages).filter(Boolean).sort();
-  }, [groups, providerQuery.data, routes]);
+  }, [groups, provider.state, providerQuery.data, routes]);
 
   const primaryChannelLabel = groups[0]?.channels[0]?.channel_id
     ? shortChannel(groups[0].channels[0].channel_id)
     : channelOptions[0]
       ? channelLabel(channelOptions[0])
       : "source";
-
-  const provider = providerQuery.data;
-  const doctor = doctorQuery.data;
-  const messageLinks = messageLinksQuery.data;
-  const reactionMirrors = reactionMirrorsQuery.data;
 
   return {
     groups,
@@ -1256,70 +1235,31 @@ function useTranslationMeshData(guildId: string) {
     channelOptions,
     languageOptions,
     primaryChannelLabel,
-    groupsState: stateFromResult(groupsQuery.data, groupsQuery.isFetching),
-    routesState: stateFromResult(routesQuery.data, routesQuery.isFetching),
-    channelsState: stateFromResult(channelsQuery.data, channelsQuery.isFetching),
+    groupsState: stateFromResult(groupsQuery.data),
+    routesState: stateFromResult(routesQuery.data),
+    channelsState: stateFromResult(channelsQuery.data),
     groupsStatusLabel: labelFromResult(groupsQuery.data, groupsQuery.isFetching),
     routesStatusLabel: labelFromResult(routesQuery.data, routesQuery.isFetching),
-    providerState: provider?.ok && provider.payload?.status === "ok" ? "ready" : stateFromResult(provider, providerQuery.isFetching),
-    providerLabel: provider?.ok ? provider.payload?.provider ?? "Provider" : labelFromResult(provider, providerQuery.isFetching),
-    providerDetail: provider?.ok
-      ? `${provider.payload?.provider ?? "Provider"} is ${provider.payload?.status ?? "unknown"}${
-          typeof provider.payload?.latency_ms === "number" ? ` at ${provider.payload.latency_ms}ms` : ""
-        }.`
-      : protectedDetail(provider, "Provider health has not loaded."),
-    doctorState: stateFromResult(doctor, doctorQuery.isFetching),
-    doctorDetail: doctor?.ok
-      ? `Mesh doctor status is ${doctor.payload?.status ?? "unknown"} with ${doctor.payload?.issues?.length ?? 0} issue(s).`
-      : protectedDetail(doctor, "Mesh doctor has not loaded."),
-    messageLinkState: stateFromResult(messageLinks, messageLinksQuery.isFetching),
-    messageLinkDetail: messageLinks?.ok
-      ? `${messageLinks.payload?.links?.length ?? 0} message-link receipt(s) are visible.`
-      : protectedDetail(messageLinks, "Message-link receipts have not loaded."),
-    reactionMirrorState: stateFromResult(reactionMirrors, reactionMirrorsQuery.isFetching),
-    reactionMirrorDetail: reactionMirrors?.ok
-      ? `${reactionMirrors.payload?.mirrors?.length ?? 0} reaction mirror receipt(s) are visible.`
-      : protectedDetail(reactionMirrors, "Reaction mirror receipts have not loaded."),
+    providerState: provider.state,
+    providerLabel: provider.state === "ready" ? providerQuery.data?.payload?.provider ?? "Provider"
+      : providerQuery.isLoading ? "Loading" : proofLabel(provider.state),
+    providerDetail: provider.detail,
+    doctorState: doctor.state,
+    doctorDetail: doctor.detail,
+    messageLinkState: links.state,
+    messageLinkDetail: links.detail,
+    reactionMirrorState: mirrors.state,
+    reactionMirrorDetail: mirrors.detail,
   };
 }
 
-function useTranslationQuery<T>(path: string) {
+function useTranslationQuery<T>(path: string, validate?: (payload: T) => boolean) {
   return useQuery({
     queryKey: ["translation-mesh-workbench", path],
-    queryFn: () => fetchTranslationApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path, undefined, validate),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchTranslationApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestTranslationApi<T>(path, { method: "GET" });
-}
-
-async function requestTranslationApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function noticeFromResult<T>(title: string, result: ApiResult<T>, successDetail: (payload: T | null) => string): ActionNotice {
@@ -1330,10 +1270,7 @@ function noticeFromResult<T>(title: string, result: ApiResult<T>, successDetail:
   };
 }
 
-function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
-  if (isFetching && !result) {
-    return "test-mode";
-  }
+function stateFromResult(result: ApiResult<unknown> | undefined): ReadinessState {
   if (!result) {
     return "watch";
   }
@@ -1359,20 +1296,12 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
   }
-  return `HTTP ${result.status}`;
-}
-
-function protectedDetail(result: ApiResult<unknown> | undefined, fallback: string) {
-  if (!result) {
-    return fallback;
-  }
-  if (result.status === 401 || result.status === 403) {
-    return "Protected Rust data. Sign in once from the sidebar to inspect it.";
-  }
-  return result.error ?? `Rust returned HTTP ${result.status}.`;
+  return result.status >= 400 ? `HTTP ${result.status}` : "Unverified";
 }
 
 function proofLabel(state: ReadinessState) {
+  if (state === "test-mode") return "Test mode";
+  if (state === "warning") return "Warning";
   if (state === "ready") {
     return "Ready";
   }
@@ -1390,13 +1319,6 @@ function safeLanguage(value: string, languages: string[], fallback: string, avoi
     return value;
   }
   return languages.find((language) => language !== avoid) ?? fallback;
-}
-
-function safeChannelId(value: string, channels: DiscordChannelRecord[], index: number, avoid?: string) {
-  if (value && value !== avoid && channels.some((channel) => channel.channel_id === value)) {
-    return value;
-  }
-  return channels.find((channel) => channel.channel_id !== avoid)?.channel_id ?? channels[index]?.channel_id ?? "";
 }
 
 function createMeshDraftRow(channelId = "", language = ""): MeshChannelDraft {
@@ -1431,20 +1353,11 @@ function resolveMeshDraftRows(
   channels: DiscordChannelRecord[],
   languages: string[]
 ): MeshChannelDraft[] {
-  const usedChannels = new Set<string>();
+  const choices = channelChoices(rows.map((row) => row.channelId), channels.map((channel) => channel.channel_id));
   return rows.map((row, index) => {
     const fallbackLanguage = fallbackLanguages[index] ?? languages[0] ?? fallbackLanguages[0];
     const language = safeLanguage(row.language, languages, fallbackLanguage);
-    let channelId = "";
-    if (row.channelId && !usedChannels.has(row.channelId) && channels.some((channel) => channel.channel_id === row.channelId)) {
-      channelId = row.channelId;
-    } else {
-      channelId = channels.find((channel) => !usedChannels.has(channel.channel_id))?.channel_id ?? "";
-    }
-    if (channelId) {
-      usedChannels.add(channelId);
-    }
-    return { ...row, channelId, language };
+    return { ...row, channelId: choices[index], language };
   });
 }
 
@@ -1455,10 +1368,6 @@ function meshChannelsFromRows(rows: MeshChannelDraft[]) {
       channel_id: row.channelId,
       language: row.language,
     }));
-}
-
-function hasUniqueChannels(channels: Array<{ channel_id: string }>) {
-  return new Set(channels.map((channel) => channel.channel_id)).size === channels.length;
 }
 
 function isTranslationTextChannel(channel: DiscordChannelRecord) {

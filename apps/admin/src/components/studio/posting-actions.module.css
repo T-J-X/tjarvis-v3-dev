@@ -1,0 +1,63 @@
+.region {
+  container-type: inline-size;
+}
+
+.optionLabel {
+  display: none;
+}
+
+/* A long channel slug must not push the actions out of the table. */
+@container (width > 36rem) {
+  .table td:nth-child(2) {
+    max-width: 10rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Keep the target, channel and actions together when the panel is narrow. */
+@container (max-width: 36rem) {
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px 4px;
+  }
+
+  .table td {
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .table td:first-child,
+  .table td:nth-child(2),
+  .table td:last-child {
+    flex-basis: 100%;
+  }
+
+  .table td:first-child button {
+    max-width: 100%;
+  }
+
+  .table td:nth-last-child(2) {
+    margin-inline-start: auto;
+  }
+
+  .table td:last-child button {
+    flex-grow: 1;
+  }
+
+  .optionLabel {
+    display: inline;
+  }
+}

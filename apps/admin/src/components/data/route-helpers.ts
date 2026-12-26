@@ -1,6 +1,4 @@
-import { statusScore } from "@/components/shared/status";
 import {
-  launchSteps,
   missionStudios,
   modules,
   studioIcons,
@@ -101,19 +99,6 @@ export function ownerTasksForFlow(flow: TaskFlow) {
   ].filter(Boolean) as OwnerTask[];
 }
 
-export function readinessPercent(tasks: OwnerTask[]) {
-  if (tasks.length === 0) {
-    return 0;
-  }
-  const score = tasks.reduce((total, task) => total + statusScore(task.status), 0);
-  return Math.round(score / tasks.length);
-}
-
-export function launchProgress() {
-  const score = launchSteps.reduce((total, step) => total + statusScore(step.state), 0);
-  return Math.round(score / launchSteps.length);
-}
-
 export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
   const studio = findStudioForRoute(routeKey);
   if (studio && isStudioWorkspaceRoute(routeKey)) {
@@ -155,13 +140,13 @@ export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) 
     return "A guided launch desk for setup, Doctor checks, module choices, previews, and safe publish proof.";
   }
   if (routeKey === "publishing") {
-    return "Banked studio mode snapshots for quick live/test switching and proof review.";
+    return "Review and change the publishing mode shared by every studio in this server.";
   }
   if (routeKey === "modules") {
     return "Four owner-led paths for setup, member experience, community tools, and review.";
   }
   if (routeKey === "user-settings") {
-    return "Owner preferences, console feel, and session posture.";
+    return "Manage your session and local console preferences.";
   }
   if (routeKey === "channels") {
     return "Refresh cached channels and roles from Discord so studio selectors stay current.";

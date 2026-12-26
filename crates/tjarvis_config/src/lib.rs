@@ -16,12 +16,20 @@ pub struct AppConfig {
     pub libretranslate_api_key: Option<SecretString>,
     pub webhook_token_key: Option<SecretString>,
     pub admin_mode: String,
+    pub admin_frontend_origin: Option<String>,
     pub admin_shared_secret: SecretString,
     pub admin_session_secret: Option<SecretString>,
+    pub admin_dev_login: Option<DevLogin>,
     pub admin_session_ttl_seconds: u64,
     pub backup_dir: PathBuf,
     pub backup_retention_days: u16,
     pub write_mode: WriteMode,
+}
+
+#[derive(Clone)]
+pub struct DevLogin {
+    pub username: SecretString,
+    pub password: SecretString,
 }
 
 #[derive(Clone)]
@@ -51,6 +59,17 @@ impl AppConfig {
         F: Fn(&str) -> Option<String>,
     {
         let env = get_or(&get, "TJARVIS_ENV", "development");
+        // Never infer an owner-login opt-in from the default development label.
+        let explicit_dev_env = get_trimmed(&get, "TJARVIS_ENV")
+            .is_some_and(|value| matches!(value.as_str(), "development" | "test"));
+        let dev_login_enabled = parse_bool(&get, "TJARVIS_ADMIN_DEV_LOGIN_ENABLED", false)?;
+        let admin_dev_login = if dev_login_enabled && explicit_dev_env {
+            get_secret(&get, "TJARVIS_ADMIN_DEV_LOGIN_USERNAME")
+                .zip(get_secret(&get, "TJARVIS_ADMIN_DEV_LOGIN_PASSWORD"))
+                .map(|(username, password)| DevLogin { username, password })
+        } else {
+            None
+        };
         let bind_addr = get_or(&get, "TJARVIS_BIND_ADDR", "127.0.0.1:8787")
             .parse::<SocketAddr>()
             .context("TJARVIS_BIND_ADDR must be a socket address such as 127.0.0.1:8787")?;
@@ -86,12 +105,14 @@ impl AppConfig {
             libretranslate_api_key: get_secret(&get, "LIBRETRANSLATE_API_KEY"),
             webhook_token_key: get_secret(&get, "TJARVIS_WEBHOOK_TOKEN_KEY"),
             admin_mode: get_or(&get, "TJARVIS_ADMIN_MODE", "tailscale_only"),
+            admin_frontend_origin: get_trimmed(&get, "TJARVIS_ADMIN_FRONTEND_ORIGIN"),
             admin_shared_secret: get_secret_or(
                 &get,
                 "TJARVIS_ADMIN_SHARED_SECRET",
                 "change_me_for_initial_private_admin",
             ),
             admin_session_secret: get_secret(&get, "TJARVIS_ADMIN_SESSION_SECRET"),
+            admin_dev_login,
             admin_session_ttl_seconds: get_or(&get, "TJARVIS_ADMIN_SESSION_TTL_SECONDS", "86400")
                 .parse::<u64>()
                 .context("TJARVIS_ADMIN_SESSION_TTL_SECONDS must be a positive integer")?,
@@ -104,6 +125,20 @@ impl AppConfig {
 
         config.validate_initial()?;
         Ok(config)
+    }
+
+    /// Developer owner access is limited to one explicitly configured synthetic guild.
+    /// Normal Discord OAuth sessions do not use this override.
+    pub fn development_login_for(&self, guild_id: &str) -> Option<&DevLogin> {
+        if !matches!(self.env.as_str(), "development" | "test")
+            || self.admin_mode != "discord_rbac"
+            || self.discord.dev_guild_id.as_deref() != Some(guild_id)
+            || !(5..=25).contains(&guild_id.len())
+            || !guild_id.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        self.admin_dev_login.as_ref()
     }
 
     pub fn validate_initial(&self) -> Result<()> {
@@ -212,6 +247,44 @@ mod tests {
             .database_url
             .expose_secret()
             .contains("postgresql://"));
+    }
+
+    #[test]
+    fn developer_owner_override_requires_explicit_isolated_configuration() {
+        let guild = "100000000000000001";
+        let foreign = "100000000000000002";
+        let mut pairs = HashMap::from([
+            ("TJARVIS_ENV", "test"),
+            ("TJARVIS_ADMIN_DEV_LOGIN_ENABLED", "true"),
+            ("TJARVIS_ADMIN_DEV_LOGIN_USERNAME", "fixture"),
+            ("TJARVIS_ADMIN_DEV_LOGIN_PASSWORD", "synthetic form value"),
+            ("DISCORD_DEV_GUILD_ID", guild),
+        ]);
+        let build = |pairs: &HashMap<&str, &str>| {
+            let mut config =
+                AppConfig::from_source(|key| pairs.get(key).map(|value| value.to_string()))
+                    .unwrap();
+            config.admin_mode = "discord_rbac".into();
+            config
+        };
+        let config = build(&pairs);
+        assert!(config.development_login_for(guild).is_some());
+        assert!(config.development_login_for(foreign).is_none());
+        assert!(config.development_login_for("").is_none());
+
+        pairs.remove("TJARVIS_ADMIN_DEV_LOGIN_ENABLED");
+        assert!(build(&pairs).development_login_for(guild).is_none());
+        pairs.insert("TJARVIS_ADMIN_DEV_LOGIN_ENABLED", "true");
+        pairs.remove("TJARVIS_ENV");
+        assert!(build(&pairs).development_login_for(guild).is_none());
+        pairs.insert("TJARVIS_ENV", "production");
+        assert!(build(&pairs).development_login_for(guild).is_none());
+        pairs.insert("TJARVIS_ENV", "test");
+        pairs.remove("TJARVIS_ADMIN_DEV_LOGIN_PASSWORD");
+        assert!(build(&pairs).development_login_for(guild).is_none());
+        pairs.insert("TJARVIS_ADMIN_DEV_LOGIN_PASSWORD", "synthetic form value");
+        pairs.remove("DISCORD_DEV_GUILD_ID");
+        assert!(build(&pairs).development_login_for(guild).is_none());
     }
 
     #[test]

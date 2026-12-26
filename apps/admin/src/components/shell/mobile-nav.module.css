@@ -119,14 +119,17 @@
 
 @media (max-width: 560px) {
   .appBar {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px minmax(0, 1fr) auto 44px;
   }
 
   .title span,
-  .appBar > :global(.status-pill),
-  .appBar > [data-slot="button"][data-variant="outline"],
-  .appBar > [data-slot="dropdown-menu-trigger"] {
+  .appBar > a[data-slot="button"][data-variant="outline"] {
     display: none !important;
+  }
+
+  .appBar > [data-slot="dropdown-menu-trigger"] {
+    width: 44px;
+    padding-inline: 0;
   }
 }
 

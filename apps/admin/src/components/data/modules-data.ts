@@ -102,14 +102,6 @@ export type OwnerTask = {
   source: "studio" | "module";
 };
 
-export type ProofItem = {
-  id: string;
-  label: string;
-  detail: string;
-  href: string;
-  state: ReadinessState;
-};
-
 export type StudioEndpoint = {
   label: string;
   description: string;
@@ -123,37 +115,6 @@ export type StudioEndpointResult = {
   payload: unknown;
   error?: string;
 };
-
-export const proofQueue: ProofItem[] = [
-  {
-    id: "translation-smoke",
-    label: "Translation smoke",
-    detail: "Post once in a test channel and confirm FR and DE webhook output.",
-    href: "/admin/translation",
-    state: "needs-proof",
-  },
-  {
-    id: "reaction-mirror",
-    label: "Reaction mirror split",
-    detail: "Confirm a reaction from one language lane appears across its paired lane.",
-    href: "/admin/translation",
-    state: "needs-proof",
-  },
-  {
-    id: "doctor-preflight",
-    label: "Doctor preflight",
-    detail: "Run permission checks before any broader publish path is opened.",
-    href: "/admin/doctor",
-    state: "watch",
-  },
-  {
-    id: "log-receipt",
-    label: "Receipt review",
-    detail: "Check activity logs after the proof so the owner can trust the result.",
-    href: "/admin/logs",
-    state: "ready",
-  },
-];
 
 export const moduleHubIds = [
   "translation",

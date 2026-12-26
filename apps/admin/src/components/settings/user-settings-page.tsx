@@ -13,9 +13,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 import { StatusPill } from "@/components/shared/status";
-import { adminLoginPageHref, discordLogoutHref, type AdminSession } from "@/lib/admin-auth";
+import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { DiscordSessionButton } from "@/components/shell/discord-session";
+import { sessionIdentity } from "@/components/shell/session-identity";
 
 import styles from "./settings-page.module.css";
 
@@ -101,18 +102,20 @@ export function UserSettingsPage({
   }, [preferences, savedPreferences]);
 
   const returnTo = "/admin/user-settings";
-  const guildId = session.guild_id ?? overview.guildId;
-  const loginHref = adminLoginPageHref(guildId, returnTo);
-  const logoutHref = discordLogoutHref(guildId, returnTo);
+  const account = sessionIdentity(session);
 
   async function refreshSession() {
     try {
       setRefreshingSession(true);
       await queryClient.invalidateQueries({ queryKey: ["admin-session"] });
-      ToastBridge.success("Session check refreshed", { description: "Discord auth session has been reloaded." });
+      const current = queryClient.getQueryData<AdminSession>(["admin-session", session.guild_id, session.user_id]);
+      if (!current?.authenticated || current.guild_id !== session.guild_id || current.user_id !== session.user_id) {
+        throw new Error("The active session could not be confirmed. Sign in again.");
+      }
+      ToastBridge.success("Session confirmed", { description: "Your account is still signed in." });
     } catch (error) {
       ToastBridge.error("Session refresh failed", {
-        description: error instanceof Error ? error.message : "Could not refresh Discord session.",
+        description: error instanceof Error ? error.message : "Could not refresh the current session.",
       });
     } finally {
       setRefreshingSession(false);
@@ -136,7 +139,7 @@ export function UserSettingsPage({
       const now = new Date().toISOString();
       setLastSavedAt(now);
       setSaveMessage(`Saved at ${formatTime(now)}`);
-      ToastBridge.success("Owner settings saved", {
+      ToastBridge.success("Preferences saved", {
         description: "These preferences are stored in your browser and are not sent to Rust.",
       });
     } catch (error) {
@@ -158,24 +161,22 @@ export function UserSettingsPage({
     <div className={styles.workspace}>
       <section className={cn(styles.hero, styles.heroAccess)}>
         <div>
-          <h2>Owner settings</h2>
-          <p>
-            Owner identity, Discord owner session actions, and local console preferences in one place.
-          </p>
+          <h2>Your account</h2>
+          <p>Check your session and manage your preferences for this browser.</p>
           <p className={styles.preferencePreview} data-kind="landing" data-value={preferences.landing} aria-hidden="true">
             Local-only preferences are persisted in browser storage and intentionally do not write to Rust.
           </p>
         </div>
         <div className={styles.profileCard}>
           <Avatar size="lg" className={styles.brandAvatar}>
-            <AvatarFallback>TJX</AvatarFallback>
+            <AvatarFallback>{account?.initials ?? "?"}</AvatarFallback>
           </Avatar>
           <span>
-            <strong>{session.username ?? "Owner Session"}</strong>
-            <small>{session.authenticated ? "Discord owner connected" : "Session required"}</small>
+            <strong dir="auto">{account?.name ?? "Signed out"}</strong>
+            <small>{account ? `${account.role} · ${account.label}` : "Session required"}</small>
           </span>
-          <StatusPill state={session.authenticated ? "ready" : "needs-proof"}>
-            {session.authenticated ? "Signed in" : "Sign in needed"}
+          <StatusPill state={account ? "ready" : "needs-proof"}>
+            {account ? "Signed in" : "Sign in needed"}
           </StatusPill>
         </div>
       </section>
@@ -249,8 +250,8 @@ export function UserSettingsPage({
 
         <Card className={cn(styles.card, styles.wideCard)}>
           <CardHeader>
-            <CardTitle>Owner session and persistence</CardTitle>
-            <CardDescription>Local console preferences plus explicit Discord session refresh and sign-in actions.</CardDescription>
+            <CardTitle>Session and saved preferences</CardTitle>
+            <CardDescription>Review your sign-in status and the preferences saved on this device.</CardDescription>
           </CardHeader>
           <CardContent className={styles.summary}>
             <span className={styles.summaryCell}>
@@ -262,8 +263,8 @@ export function UserSettingsPage({
               <small>{formatTime(lastSavedAt)}</small>
             </span>
             <span className={styles.summaryCell}>
-              <b>Discord session</b>
-              <small>{session.authenticated ? "Connected" : "Not connected"}</small>
+              <b>{account?.label ?? "Session"}</b>
+              <small>{account ? "Signed in" : "Signed out"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Persistence</b>
@@ -282,11 +283,6 @@ export function UserSettingsPage({
             <Button variant="outline" onClick={refreshSession} disabled={refreshingSession}>
               <RefreshCwIcon data-icon="inline-start" />
               Refresh session
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={session.authenticated ? logoutHref : loginHref}>
-                {session.authenticated ? "Sign out" : "Sign in"}
-              </Link>
             </Button>
             <Button variant="outline" onClick={resetPreferences} disabled={!hasUnsavedChanges || isSaving}>
               <RotateCcwIcon data-icon="inline-start" />

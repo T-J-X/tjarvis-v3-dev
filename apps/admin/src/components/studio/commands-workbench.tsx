@@ -16,6 +16,13 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordChannelRecord,
+  isMessageChannel,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -38,24 +45,8 @@ import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
+import { moduleReceiptsQuery, selectedChannel } from "./workbench-data";
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  last_error: string | null;
-};
 
 type CustomCommandTemplate = {
   content?: string;
@@ -96,15 +87,6 @@ type AliasRecord = {
   updated_at: string;
 };
 
-type WebhookDeliveryRecord = {
-  id?: string;
-  channel_id?: string | null;
-  module_key?: string;
-  status?: string;
-  dry_run?: boolean;
-  created_at?: string;
-};
-
 type CommandsPayload = {
   commands?: CustomCommandRecord[];
   items?: CustomCommandListItem[];
@@ -112,14 +94,6 @@ type CommandsPayload = {
 
 type AliasesPayload = {
   aliases?: AliasRecord[];
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
-};
-
-type WebhookDeliveriesPayload = {
-  deliveries?: WebhookDeliveryRecord[];
 };
 
 type CommandCreatePayload = {
@@ -163,7 +137,7 @@ export function CommandsWorkbench({
 }) {
   const queryClient = useQueryClient();
   const data = useCommandsData(overview.guildId);
-  const canWrite = session.authenticated;
+  const canWrite = session.authenticated && session.guild_id === overview.guildId;
   const [selectedCommandId, setSelectedCommandId] = useState("");
   const [commandName, setCommandName] = useState("hello");
   const [commandContent, setCommandContent] = useState(defaultCommandContent);
@@ -186,7 +160,7 @@ export function CommandsWorkbench({
     ? data.aliases.find((alias) => alias.id === selectedAliasId) ?? null
     : null;
   const preferredChannelId = preferredCommandChannelId(data.channelOptions);
-  const effectiveChannelId = safeChannelId(channelId, data.channelOptions, preferredChannelId);
+  const effectiveChannelId = selectedChannel(channelId, data.channelOptions, preferredChannelId);
   const commandPreview = serverPreview || renderLocalCommandTemplate(commandContent, overview.guildId, testUserId, testUsername, testArgs);
   const effectiveAliasTarget = aliasTarget.trim() || commandName.trim();
 
@@ -197,7 +171,7 @@ export function CommandsWorkbench({
   async function refreshCommands() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["commands-workbench"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
@@ -259,13 +233,13 @@ export function CommandsWorkbench({
         ...actorPayload(),
       };
       if (activeCommandItem) {
-        return requestCommandsApi<CommandPatchPayload>(`commands/custom/${encodeURIComponent(activeCommandItem.command.id)}`, {
+        return fetchAdminApi<CommandPatchPayload>(`commands/custom/${encodeURIComponent(activeCommandItem.command.id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
       }
-      return requestCommandsApi<CommandCreatePayload>("commands/custom", {
+      return fetchAdminApi<CommandCreatePayload>("commands/custom", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -293,7 +267,7 @@ export function CommandsWorkbench({
 
   const toggleCommand = useMutation({
     mutationFn: ({ command, enabled }: { command: CustomCommandRecord; enabled: boolean }) =>
-      requestCommandsApi<CommandPatchPayload>(`commands/custom/${encodeURIComponent(command.id)}`, {
+      fetchAdminApi<CommandPatchPayload>(`commands/custom/${encodeURIComponent(command.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -317,7 +291,7 @@ export function CommandsWorkbench({
 
   const testCommand = useMutation({
     mutationFn: (command: CustomCommandRecord) =>
-      requestCommandsApi<CommandTestPayload>(`commands/custom/${encodeURIComponent(command.id)}/test`, {
+      fetchAdminApi<CommandTestPayload>(`commands/custom/${encodeURIComponent(command.id)}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -353,13 +327,13 @@ export function CommandsWorkbench({
         ...actorPayload(),
       };
       if (activeAlias) {
-        return requestCommandsApi<AliasPatchPayload | AliasRecord>(`commands/aliases/${encodeURIComponent(activeAlias.id)}`, {
+        return fetchAdminApi<AliasPatchPayload | AliasRecord>(`commands/aliases/${encodeURIComponent(activeAlias.id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
       }
-      return requestCommandsApi<AliasPatchPayload | AliasRecord>("commands/aliases", {
+      return fetchAdminApi<AliasPatchPayload | AliasRecord>("commands/aliases", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -384,7 +358,7 @@ export function CommandsWorkbench({
 
   const toggleAlias = useMutation({
     mutationFn: ({ alias, enabled }: { alias: AliasRecord; enabled: boolean }) =>
-      requestCommandsApi<AliasPatchPayload>(`commands/aliases/${encodeURIComponent(alias.id)}`, {
+      fetchAdminApi<AliasPatchPayload>(`commands/aliases/${encodeURIComponent(alias.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -406,6 +380,8 @@ export function CommandsWorkbench({
     },
   });
 
+  const receiptCount = data.receipts?.count;
+  const receiptDetail = receiptCount == null ? "Receipts unavailable" : `${receiptCount} receipt(s)`;
   const busy =
     data.isFetching ||
     saveCommand.isPending ||
@@ -428,7 +404,7 @@ export function CommandsWorkbench({
         <div className={styles.statGrid}>
           <CommandStat label="Commands" value={String(data.commandItems.length)} state={data.commandsState} />
           <CommandStat label="Aliases" value={String(data.aliases.length)} state={data.aliasesState} />
-          <CommandStat label="Render proofs" value={String(data.deliveries.length)} state={data.deliveriesState} />
+          <CommandStat label="Render receipts" value={String(receiptCount ?? "—")} state={data.receipts?.state ?? "watch"} />
         </div>
 
         <StudioWorkflowStrip
@@ -437,7 +413,7 @@ export function CommandsWorkbench({
             { label: "Configure", detail: "Command text", state: commandName.trim() && commandContent.trim() ? "ready" : "watch" },
             { label: "Preview", detail: "Discord reply", state: commandPreview.trim() ? "ready" : "watch" },
             { label: "Send test", detail: "Rust render", state: activeCommandItem ? "ready" : "needs-proof" },
-            { label: "Proof", detail: "Receipt saved", state: data.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Proof", detail: receiptDetail, state: data.receipts?.state ?? "watch" },
             { label: "Set live", detail: "Explicit enable", state: commandEnabled ? "ready" : "needs-proof" },
           ]}
         />
@@ -495,6 +471,9 @@ export function CommandsWorkbench({
             <Field>
               <FieldLabel>Test mode channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectiveChannelId} onValueChange={setChannelId} />
+              {channelId && !effectiveChannelId && (
+                <FieldDescription>The selected channel is unavailable. Sync channels or choose another before testing.</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel htmlFor="commands-args">Test args</FieldLabel>
@@ -644,7 +623,7 @@ export function CommandsWorkbench({
             { label: "Slash typed", detail: `/${commandName || "hello"}`, state: "ready" },
             { label: "Alias resolves", detail: aliasName ? `/${aliasName}` : "Optional", state: aliasName ? "ready" : "watch" },
             { label: "Template renders", detail: testArgs || "No args", state: commandPreview.trim() ? "ready" : "watch" },
-            { label: "Receipt stored", detail: `${data.deliveries.length} proof(s)`, state: data.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Delivery receipts", detail: receiptDetail, state: data.receipts?.state ?? "watch" },
             { label: "Live enabled", detail: commandEnabled ? "Enabled" : "Test mode", state: commandEnabled ? "ready" : "needs-proof" },
           ]}
         />
@@ -842,7 +821,7 @@ export function CommandsProof({
   session: AdminSession;
 }) {
   const data = useCommandsData(overview.guildId);
-  const latestDelivery = data.deliveries[0];
+  const latestDelivery = data.receipts?.latest;
   const rows = [
     {
       label: "Admin session",
@@ -862,9 +841,9 @@ export function CommandsProof({
     {
       label: "Latest render proof",
       detail: latestDelivery?.id
-        ? `${recordStatusLabel(latestDelivery.status)} test mode delivery ${shortId(latestDelivery.id)}.`
-        : "Run a command render test to create a delivery receipt.",
-      state: latestDelivery ? "ready" : "watch",
+        ? `${recordStatusLabel(latestDelivery.status)} command delivery ${shortId(latestDelivery.id)}.`
+        : data.receipts?.error ?? "Run a command render test to create a delivery receipt.",
+      state: data.receipts?.state ?? "watch",
     },
   ] as const;
 
@@ -995,8 +974,8 @@ function useCommandsData(guildId: string) {
   const guild = encodeURIComponent(guildId);
   const commandsQuery = useCommandsQuery<CommandsPayload>(`commands/custom?guild_id=${guild}`);
   const aliasesQuery = useCommandsQuery<AliasesPayload>(`commands/aliases?guild_id=${guild}`);
-  const channelsQuery = useCommandsQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const deliveriesQuery = useCommandsQuery<WebhookDeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&module_key=commands&limit=10`);
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const deliveriesQuery = useQuery(moduleReceiptsQuery(guildId, "commands"));
 
   const commandItems = useMemo(() => {
     if (!commandsQuery.data?.ok) {
@@ -1017,14 +996,10 @@ function useCommandsData(guildId: string) {
     () => (channelsQuery.data?.ok ? channelsQuery.data.payload?.channels ?? [] : []),
     [channelsQuery.data]
   );
-  const deliveries = useMemo(
-    () => (deliveriesQuery.data?.ok ? deliveriesQuery.data.payload?.deliveries ?? [] : []),
-    [deliveriesQuery.data]
-  );
   const channelOptions = useMemo(
     () =>
       channels
-        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .filter(isMessageChannel)
         .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
     [channels]
   );
@@ -1034,12 +1009,11 @@ function useCommandsData(guildId: string) {
     aliases,
     channels,
     channelOptions,
-    deliveries,
+    receipts: deliveriesQuery.data,
     isFetching: commandsQuery.isFetching || aliasesQuery.isFetching || channelsQuery.isFetching || deliveriesQuery.isFetching,
     commandsState: stateFromResult(commandsQuery.data, commandsQuery.isFetching),
     aliasesState: stateFromResult(aliasesQuery.data, aliasesQuery.isFetching),
     channelsState: stateFromResult(channelsQuery.data, channelsQuery.isFetching),
-    deliveriesState: stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
     commandsLabel: labelFromResult(commandsQuery.data, commandsQuery.isFetching),
     aliasesLabel: labelFromResult(aliasesQuery.data, aliasesQuery.isFetching),
     commandsDetail: commandsQuery.data?.ok
@@ -1057,40 +1031,10 @@ function useCommandsData(guildId: string) {
 function useCommandsQuery<T>(path: string) {
   return useQuery({
     queryKey: ["commands-workbench", path],
-    queryFn: () => fetchCommandsApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchCommandsApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestCommandsApi<T>(path, { method: "GET" });
-}
-
-async function requestCommandsApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function commandFromPayload(payload: CommandCreatePayload | CommandPatchPayload | null) {
@@ -1151,7 +1095,7 @@ function protectedDetail(result: ApiResult<unknown> | undefined, fallback: strin
     return fallback;
   }
   if (result.status === 401 || result.status === 403) {
-    return "Discord owner session is required.";
+    return result.status === 401 ? "Sign in to manage this server." : "This session does not have access to that resource.";
   }
   return result.error ?? `Rust returned HTTP ${result.status}.`;
 }
@@ -1210,13 +1154,6 @@ function preferredCommandChannelId(channels: DiscordChannelRecord[]) {
     channels[0]?.channel_id ??
     ""
   );
-}
-
-function safeChannelId(value: string, channels: DiscordChannelRecord[], fallback: string) {
-  if (channels.some((channel) => channel.channel_id === value)) {
-    return value;
-  }
-  return fallback;
 }
 
 function channelLabel(channel: DiscordChannelRecord) {

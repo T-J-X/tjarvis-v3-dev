@@ -14,7 +14,15 @@ import {
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToastBridge } from "@/components/shared/toast-bridge";
+import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordChannelRecord,
+  isMessageChannel,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -37,24 +45,10 @@ import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
+import { hasId, postingIntent, validPostingStatus } from "./posting-intent";
+import { selectedChannel, receiptState } from "./workbench-data";
+import actionTable from "./posting-actions.module.css";
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  last_error: string | null;
-};
 
 type WebhookRecord = {
   id: string;
@@ -69,13 +63,13 @@ type WebhookRecord = {
 };
 
 type WebhookDeliveryRecord = {
-  id?: string;
+  id: string;
   webhook_id?: string | null;
-  guild_id?: string;
+  guild_id: string;
   channel_id?: string;
   module_key?: string;
-  status?: string;
-  dry_run?: boolean;
+  status: string;
+  dry_run: boolean;
   discord_message_id?: string | null;
   error?: string | null;
   created_at?: string;
@@ -84,10 +78,6 @@ type WebhookDeliveryRecord = {
 
 type WebhooksPayload = {
   webhooks?: WebhookRecord[];
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
 };
 
 type WebhookDeliveriesPayload = {
@@ -148,7 +138,8 @@ export function PostingIdentitiesWorkbench({
 }) {
   const queryClient = useQueryClient();
   const registry = usePostingIdentityData(overview.guildId);
-  const canWrite = session.authenticated;
+  const publishing = usePublishingStatus();
+  const { canWrite, live } = postingIntent(overview, session, publishing.state, useApiHealth().mode?.guildId);
   const [aliasName, setAliasName] = useState("TJARVIS Events");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [channelId, setChannelId] = useState("");
@@ -160,19 +151,25 @@ export function PostingIdentitiesWorkbench({
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   const preferredChannelId = preferredPostingChannelId(registry.channelOptions);
-  const effectiveChannelId = safeChannelId(channelId, registry.channelOptions, preferredChannelId);
-  const activeWebhook = useMemo(() => {
-    if (selectedWebhookId) {
-      const selected = registry.webhooks.find((webhook) => webhook.id === selectedWebhookId);
-      if (selected) {
-        return selected;
-      }
-    }
-    return registry.webhooks[0] ?? null;
-  }, [registry.webhooks, selectedWebhookId]);
+  const effectiveChannelId = selectedChannel(channelId, registry.channelOptions, preferredChannelId);
+  const createLive = live && registry.channelOptions.some((row) =>
+    row.channel_id === effectiveChannelId && row.bot_can_manage_webhooks === true);
+  const activeWebhook = selectedWebhookId
+    ? registry.webhooks.find((webhook) => webhook.id === selectedWebhookId) ?? null
+    : registry.webhooks[0] ?? null;
   const editableWebhook = selectedWebhookId ? activeWebhook : null;
   const previewName = activeWebhook?.name || aliasName || "TJARVIS Events";
   const previewAvatar = activeWebhook?.avatar_url || avatarUrl;
+
+  function checkLive(webhook: WebhookRecord) {
+    return live && webhook.guild_id === overview.guildId && hasId(webhook.discord_webhook_id)
+      && webhook.status !== "disabled" && webhook.status !== "dry_run"
+      && !!selectedChannel(webhook.channel_id, registry.channelOptions);
+  }
+
+  function sendLive(webhook: WebhookRecord) {
+    return checkLive(webhook) && webhook.status === "active";
+  }
 
   function actorPayload() {
     return session.user_id ? { actor_user_id: session.user_id } : {};
@@ -188,26 +185,28 @@ export function PostingIdentitiesWorkbench({
   async function refreshRegistry() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["posting-identities-workbench"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: discordChannelsQuery(overview.guildId).queryKey }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
   function report<T>(title: string, result: ApiResult<T>, successDetail: (payload: T | null) => string) {
+    const detail = result.ok ? successDetail(result.payload) : result.error ?? `Rust returned HTTP ${result.status}.`;
     setNotice({
       state: result.ok ? "ready" : result.status === 401 || result.status === 403 ? "needs-proof" : "blocked",
       title: result.ok ? title : `${title} failed`,
-      detail: result.ok ? successDetail(result.payload) : result.error ?? `Rust returned HTTP ${result.status}.`,
+      detail,
     });
     if (result.ok) {
-      ToastBridge.success(title, { description: successDetail(result.payload) });
+      ToastBridge.success(title, { description: detail });
     } else {
       ToastBridge.error(title, { description: result.error ?? `Action failed (HTTP ${result.status})` });
     }
   }
 
   const createIdentity = useMutation({
-    mutationFn: () =>
-      requestPostingApi<WebhookCreatePayload>("webhooks", {
+    mutationFn: (dryRun: boolean) =>
+      fetchAdminApi<WebhookCreatePayload>("webhooks", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -215,9 +214,14 @@ export function PostingIdentitiesWorkbench({
           channel_id: effectiveChannelId,
           name: aliasName.trim(),
           avatar_url: avatarUrl.trim() || null,
+          dry_run: dryRun,
           ...actorPayload(),
         }),
-      }),
+      }, (receipt) => validPostingStatus(dryRun, receipt, "active")
+        && !!receipt.webhook && hasId(receipt.webhook.id)
+        && receipt.webhook.guild_id === overview.guildId && receipt.webhook.channel_id === effectiveChannelId
+        && receipt.webhook.name === aliasName.trim() && receipt.webhook.status === receipt.status
+        && (receipt.dry_run ? receipt.webhook.discord_webhook_id == null : hasId(receipt.webhook.discord_webhook_id))),
     onSuccess: async (result) => {
       report("Posting identity created", result, (payload) => {
         const webhook = payload?.webhook;
@@ -234,14 +238,16 @@ export function PostingIdentitiesWorkbench({
   });
 
   const checkIdentity = useMutation({
-    mutationFn: (id: string) =>
-      requestPostingApi<WebhookCheckPayload>(`webhooks/${encodeURIComponent(id)}/check`, {
+    mutationFn: ({ id, dryRun }: { id: string; dryRun: boolean }) =>
+      fetchAdminApi<WebhookCheckPayload>(`webhooks/${encodeURIComponent(id)}/check`, {
         method: "POST",
-      }),
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dry_run: dryRun }),
+      }, (receipt) => validPostingStatus(dryRun, receipt, "active") && receipt.webhook_id === id),
     onSuccess: async (result) => {
       report("Webhook checked", result, (payload) => {
         if (payload?.dry_run) {
-          return "Live check stayed in test mode because Rust write gates are closed.";
+          return "Rust recorded a test check without contacting Discord.";
         }
         return typeof payload?.latency_ms === "number"
           ? `Discord webhook responded in ${payload.latency_ms}ms.`
@@ -253,20 +259,22 @@ export function PostingIdentitiesWorkbench({
     },
   });
 
-  const sendTest = useMutation({
-    mutationFn: (webhook: WebhookRecord) =>
-      requestPostingApi<WebhookSendPayload>(`webhooks/${encodeURIComponent(webhook.id)}/send`, {
+  const sendMessage = useMutation({
+    mutationFn: ({ webhook, dryRun }: { webhook: WebhookRecord; dryRun: boolean }) =>
+      fetchAdminApi<WebhookSendPayload>(`webhooks/${encodeURIComponent(webhook.id)}/send`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           content: sampleMessage,
           alias: webhook.name,
           avatar_url: webhook.avatar_url || null,
+          dry_run: dryRun,
           ...actorPayload(),
         }),
-      }),
+      }, (receipt) => validPostingStatus(dryRun, receipt, "sent") && hasId(receipt.delivery_id)
+        && (receipt.dry_run ? receipt.discord_message_id == null : hasId(receipt.discord_message_id))),
     onSuccess: async (result) => {
-      report("Test send recorded", result, (payload) => {
+      report("Message delivery", result, (payload) => {
         const mode = payload?.dry_run ? "test mode" : "live";
         const id = payload?.discord_message_id || payload?.delivery_id;
         return id ? `${mode} send recorded as ${id}.` : `${mode} send recorded by Rust.`;
@@ -279,7 +287,7 @@ export function PostingIdentitiesWorkbench({
 
   const updateIdentity = useMutation({
     mutationFn: (webhook: WebhookRecord) =>
-      requestPostingApi<WebhookPatchPayload>(`webhooks/${encodeURIComponent(webhook.id)}`, {
+      fetchAdminApi<WebhookPatchPayload>(`webhooks/${encodeURIComponent(webhook.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -289,7 +297,8 @@ export function PostingIdentitiesWorkbench({
           status: editStatus,
           ...actorPayload(),
         }),
-      }),
+      }, (receipt) => receipt.webhook?.id === webhook.id && receipt.webhook.guild_id === overview.guildId
+        && receipt.webhook.channel_id === webhook.channel_id && receipt.webhook.status === editStatus),
     onSuccess: async (result) => {
       report("Posting identity saved", result, (payload) => {
         const webhook = payload?.webhook;
@@ -306,14 +315,15 @@ export function PostingIdentitiesWorkbench({
 
   const deactivateIdentity = useMutation({
     mutationFn: (webhook: WebhookRecord) =>
-      requestPostingApi<WebhookPatchPayload>(`webhooks/${encodeURIComponent(webhook.id)}`, {
+      fetchAdminApi<WebhookPatchPayload>(`webhooks/${encodeURIComponent(webhook.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           status: "disabled",
           ...actorPayload(),
         }),
-      }),
+      }, (receipt) => receipt.webhook?.id === webhook.id && receipt.webhook.guild_id === overview.guildId
+        && receipt.webhook.channel_id === webhook.channel_id && receipt.webhook.status === "disabled"),
     onSuccess: async (result) => {
       report("Posting identity deactivated", result, (payload) => {
         const webhook = payload?.webhook;
@@ -332,13 +342,13 @@ export function PostingIdentitiesWorkbench({
     registry.isFetching ||
     createIdentity.isPending ||
     checkIdentity.isPending ||
-    sendTest.isPending ||
+    sendMessage.isPending ||
     updateIdentity.isPending ||
     deactivateIdentity.isPending;
 
   return (
     <div className={cn(styles.workbench, styles.postingWorkbench)} data-testid="posting-identities-workbench">
-      <section className={styles.livePanel}>
+      <section className={cn(styles.livePanel, actionTable.region)}>
         <div className={styles.panelHead}>
           <div>
             <p className="context-label">Alias Poster</p>
@@ -358,8 +368,8 @@ export function PostingIdentitiesWorkbench({
           steps={[
             { label: "Configure", detail: "Name and channel", state: aliasName.trim() && effectiveChannelId ? "ready" : "watch" },
             { label: "Preview", detail: "Discord identity", state: previewName ? "ready" : "watch" },
-            { label: "Send test", detail: "Safe message", state: activeWebhook ? "ready" : "needs-proof" },
-            { label: "Proof", detail: "Receipt saved", state: registry.deliveries.length > 0 ? "ready" : "watch" },
+            { label: activeWebhook && sendLive(activeWebhook) ? "Send live" : "Send test", detail: publishing.label, state: publishing.state },
+            { label: "Proof", detail: registry.deliveries.length ? "Receipt saved" : "No receipts", state: registry.deliveriesState },
             { label: "Set live", detail: "Explicit status", state: activeWebhook && webhookState(activeWebhook) === "ready" ? "ready" : "needs-proof" },
           ]}
         />
@@ -367,7 +377,7 @@ export function PostingIdentitiesWorkbench({
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Create posting identity</FieldLegend>
           <FieldDescription>
-            Create the named Discord sender once, preview the message, then send a safe test before enabling live use.
+            {createLive ? "Creating this identity provisions a Discord webhook in the selected channel." : "A test identity stays in Rust without creating a Discord webhook."}
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
@@ -395,7 +405,7 @@ export function PostingIdentitiesWorkbench({
                 onValueChange={setChannelId}
               />
               <FieldDescription>
-                Only viewable, sendable channels are selectable. Manage Webhooks is shown in the registry proof.
+                {channelId && !effectiveChannelId ? "The selected channel is unavailable. Choose another channel." : "Live creation requires a sendable channel and Manage Webhooks."}
               </FieldDescription>
             </Field>
           </FieldGroup>
@@ -403,16 +413,16 @@ export function PostingIdentitiesWorkbench({
             <Button
               type="button"
               disabled={!canWrite || busy || !aliasName.trim() || !effectiveChannelId}
-              onClick={() => createIdentity.mutate()}
+              onClick={() => createIdentity.mutate(!createLive)}
             >
               <PlusIcon data-icon="inline-start" />
-              Create identity
+              {createLive ? "Create live identity" : "Create test identity"}
             </Button>
           </div>
         </FieldSet>
 
         {registry.webhooks.length > 0 ? (
-          <Table className={styles.sourceTable}>
+          <Table className={cn(styles.sourceTable, actionTable.table)}>
             <TableHeader>
               <TableRow>
                 <TableHead>Alias</TableHead>
@@ -442,13 +452,13 @@ export function PostingIdentitiesWorkbench({
                   </TableCell>
                   <TableCell>
                     <div className={styles.actionButtons}>
-                      <Button type="button" size="sm" variant="outline" onClick={() => checkIdentity.mutate(webhook.id)} disabled={!canWrite || busy}>
+                      <Button type="button" size="sm" variant="outline" onClick={() => checkIdentity.mutate({ id: webhook.id, dryRun: !checkLive(webhook) })} disabled={!canWrite || busy || webhook.status === "disabled"}>
                         <RefreshCwIcon data-icon="inline-start" />
-                        Check
+                        {checkLive(webhook) ? "Check live" : "Test check"}
                       </Button>
-                      <Button type="button" size="sm" onClick={() => sendTest.mutate(webhook)} disabled={!canWrite || busy || !sampleMessage.trim()}>
+                      <Button type="button" size="sm" onClick={() => sendMessage.mutate({ webhook, dryRun: !sendLive(webhook) })} disabled={!canWrite || busy || webhook.status === "disabled" || !sampleMessage.trim()}>
                         <SendIcon data-icon="inline-start" />
-                        Send test
+                        {sendLive(webhook) ? "Send live" : "Send test"}
                       </Button>
                     </div>
                   </TableCell>
@@ -483,8 +493,8 @@ export function PostingIdentitiesWorkbench({
             <p className="context-label">Live Discord Preview</p>
             <h3>Alias output</h3>
           </span>
-          <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
-            {overview.writeMode === "live" ? "Live armed" : "Test mode"}
+          <StatusPill state={publishing.state}>
+            {publishing.label}
           </StatusPill>
         </div>
         <DiscordIdentityPreview name={previewName} avatarUrl={previewAvatar} content={sampleMessage} />
@@ -494,12 +504,12 @@ export function PostingIdentitiesWorkbench({
             { label: "Sender picked", detail: previewName, state: previewName ? "ready" : "watch" },
             { label: "Channel ready", detail: effectiveChannelId ? channelLabelById(registry.channels, effectiveChannelId) : "Pick channel", state: effectiveChannelId ? "ready" : "watch" },
             { label: "Test message", detail: sampleMessage.trim() ? "Ready" : "Empty", state: sampleMessage.trim() ? "ready" : "watch" },
-            { label: "Receipt stored", detail: `${registry.deliveries.length} proof(s)`, state: registry.deliveries.length > 0 ? "ready" : "watch" },
+            { label: "Receipt stored", detail: `${registry.deliveries.length} proof(s)`, state: registry.deliveriesState },
             { label: "Live identity", detail: activeWebhook ? recordStatusLabel(activeWebhook.status) : "Not selected", state: activeWebhook ? webhookState(activeWebhook) : "needs-proof" },
           ]}
         />
         <Field className={styles.messageField}>
-          <FieldLabel htmlFor="posting-test-message">Test message</FieldLabel>
+          <FieldLabel htmlFor="posting-test-message">Message</FieldLabel>
           <Textarea
             id="posting-test-message"
             className={styles.payloadEditor}
@@ -507,13 +517,15 @@ export function PostingIdentitiesWorkbench({
             onChange={(event) => setSampleMessage(event.target.value)}
           />
           <FieldDescription>
-            Send test records a delivery receipt and uses the selected alias identity.
+            Send test records a local receipt. Send live posts this message to the channel shown in that row.
           </FieldDescription>
         </Field>
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Edit selected identity</FieldLegend>
           <FieldDescription>
-            Edits are persisted in Rust. Disabled identities cannot send until reactivated with stored Discord webhook material.
+            {selectedWebhookId && !editableWebhook
+              ? "The selected identity is unavailable. Select another identity to edit."
+              : "Disabled identities cannot send until reactivated with stored Discord webhook material."}
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
@@ -639,6 +651,7 @@ export function PostingIdentitiesProof({
   session: AdminSession;
 }) {
   const registry = usePostingIdentityData(overview.guildId);
+  const publishing = usePublishingStatus();
   const latestDelivery = registry.deliveries[0];
   const rows = [
     {
@@ -656,12 +669,12 @@ export function PostingIdentitiesProof({
       detail: latestDelivery
         ? `${recordStatusLabel(latestDelivery.status)} ${latestDelivery.dry_run ? "test mode" : "live"} delivery for ${shortChannel(latestDelivery.channel_id)}.`
         : "No webhook delivery receipt is visible yet.",
-      state: latestDelivery ? deliveryState(latestDelivery) : "watch",
+      state: registry.deliveriesState,
     },
     {
       label: "Write mode",
-      detail: overview.writeMode === "live" ? "Live mode is armed; test sends can reach Discord." : "Test mode mode keeps webhook sends recorded inside Rust.",
-      state: overview.writeMode === "live" ? "ready" : "test-mode",
+      detail: publishing.detail,
+      state: publishing.state,
     },
   ] as const;
 
@@ -674,7 +687,7 @@ export function PostingIdentitiesProof({
             <strong>{row.label}</strong>
             <p>{row.detail}</p>
           </div>
-          <StatusPill state={row.state}>{proofLabel(row.state)}</StatusPill>
+          <StatusPill state={row.state}>{row.label === "Write mode" ? publishing.label : proofLabel(row.state)}</StatusPill>
         </article>
       ))}
     </div>
@@ -777,9 +790,13 @@ function StatusSelect({
 
 function usePostingIdentityData(guildId: string) {
   const guild = encodeURIComponent(guildId);
-  const webhooksQuery = usePostingQuery<WebhooksPayload>(`webhooks?guild_id=${guild}`);
-  const channelsQuery = usePostingQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const deliveriesQuery = usePostingQuery<WebhookDeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&limit=10`);
+  const webhooksQuery = usePostingQuery<WebhooksPayload>(`webhooks?guild_id=${guild}`, (payload) =>
+    Array.isArray(payload.webhooks) && payload.webhooks.every((row) => row?.guild_id === guildId && hasId(row.id)
+      && hasId(row.channel_id) && hasId(row.name) && hasId(row.status)));
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const deliveriesQuery = usePostingQuery<WebhookDeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&limit=10`, (payload) =>
+    Array.isArray(payload.deliveries) && payload.deliveries.every((row) => row?.guild_id === guildId
+      && hasId(row.id) && hasId(row.status) && typeof row.dry_run === "boolean"));
 
   const webhooks = useMemo(
     () => (webhooksQuery.data?.ok ? webhooksQuery.data.payload?.webhooks ?? [] : []),
@@ -796,7 +813,7 @@ function usePostingIdentityData(guildId: string) {
   const channelOptions = useMemo(
     () =>
       channels
-        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .filter(isMessageChannel)
         .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
     [channels]
   );
@@ -811,7 +828,7 @@ function usePostingIdentityData(guildId: string) {
     isFetching: webhooksQuery.isFetching || channelsQuery.isFetching || deliveriesQuery.isFetching,
     webhooksState: stateFromResult(webhooksQuery.data, webhooksQuery.isFetching),
     channelsState: stateFromResult(channelsQuery.data, channelsQuery.isFetching),
-    deliveriesState: stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
+    deliveriesState: deliveriesQuery.data?.ok ? receiptState(deliveries[0]) : stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
     webhooksLabel: labelFromResult(webhooksQuery.data, webhooksQuery.isFetching),
     webhooksDetail: webhooksQuery.data?.ok
       ? `${webhooks.length} webhook identity record(s) are visible from Rust.`
@@ -825,43 +842,13 @@ function usePostingIdentityData(guildId: string) {
   };
 }
 
-function usePostingQuery<T>(path: string) {
+function usePostingQuery<T>(path: string, validate: (payload: T) => boolean) {
   return useQuery({
     queryKey: ["posting-identities-workbench", path],
-    queryFn: () => fetchPostingApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path, undefined, validate),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchPostingApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestPostingApi<T>(path, { method: "GET" });
-}
-
-async function requestPostingApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
@@ -919,13 +906,6 @@ function webhookState(webhook: WebhookRecord): ReadinessState {
   return "watch";
 }
 
-function deliveryState(delivery: WebhookDeliveryRecord): ReadinessState {
-  if (delivery.status === "failed") {
-    return "blocked";
-  }
-  return delivery.dry_run ? "test-mode" : "ready";
-}
-
 function proofLabel(state: ReadinessState) {
   if (state === "ready") {
     return "Ready";
@@ -948,13 +928,6 @@ function preferredPostingChannelId(channels: DiscordChannelRecord[]) {
     channels[0]?.channel_id ??
     ""
   );
-}
-
-function safeChannelId(chosen: string, channels: DiscordChannelRecord[], fallback: string) {
-  if (chosen && channels.some((channel) => channel.channel_id === chosen)) {
-    return chosen;
-  }
-  return fallback;
 }
 
 function channelLabel(channel: DiscordChannelRecord) {

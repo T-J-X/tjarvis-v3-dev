@@ -1,190 +1,75 @@
-function inferRustBaseFromEnv() {
-  const bindAddr = process.env.TJARVIS_BIND_ADDR?.trim();
-  if (!bindAddr) {
-    return null;
+const DEFAULT_RUST_BASE = "http://127.0.0.1:8787/";
+
+function serviceBase(value: string) {
+  const url = new URL(value.trim());
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error("Invalid Rust backend URL");
   }
-
-  const normalized = bindAddr.includes("://") ? bindAddr : `http://${bindAddr}`;
-
-  try {
-    const parsed = new URL(normalized);
-    return `${parsed.protocol}//${parsed.host}/`;
-  } catch {
-    return null;
-  }
-}
-
-const DEFAULT_RUST_BASE_URL = inferRustBaseFromEnv() ?? "http://127.0.0.1:8787/";
-const FALLBACK_RUST_BASE_URLS = ["http://127.0.0.1:8787/", "http://127.0.0.1:8788/"];
-
-function normalizeBaseUrl(value: string) {
-  return value.endsWith("/") ? value : `${value}/`;
+  url.pathname = url.pathname.replace(/\/+$/, "").replace(/\/api$/, "") + "/";
+  url.search = "";
+  url.hash = "";
+  return url;
 }
 
 export function normalizeRustApiBase(value: string) {
-  const url = new URL(normalizeBaseUrl(value));
-  const path = url.pathname.replace(/\/+$/g, "");
+  return new URL("api/", serviceBase(value)).toString();
+}
 
-  if (!path || path === "/") {
-    url.pathname = "/api/";
-  } else if (path.endsWith("/api")) {
-    url.pathname = `${path}/`;
-  } else {
-    url.pathname = `${path}/api/`;
-  }
+// An explicitly configured service is authoritative. Replaying an ambiguous
+// failure (even an OAuth callback GET) can issue the same operation twice.
+export function rustBaseUrl() {
+  const configured = process.env.TJARVIS_RUST_BASE_URL?.trim() || process.env.TJARVIS_API_BASE_URL?.trim();
+  if (configured) return serviceBase(configured).toString();
 
-  url.search = "";
-  url.hash = "";
+  const bind = process.env.TJARVIS_BIND_ADDR?.trim();
+  if (!bind) return DEFAULT_RUST_BASE;
+  const url = serviceBase(bind.includes("://") ? bind : `http://${bind}`);
+  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  if (url.hostname === "[::]") url.hostname = "[::1]";
   return url.toString();
 }
 
-function unique<T>(values: Array<T | null | undefined>): T[] {
-  const seen = new Set<T>();
-  const next: T[] = [];
-
-  for (const value of values) {
-    if (!value) {
-      continue;
-    }
-    if (seen.has(value)) {
-      continue;
-    }
-    seen.add(value);
-    next.push(value);
-  }
-
-  return next;
+export function rustApiBaseUrl() {
+  return normalizeRustApiBase(process.env.TJARVIS_API_BASE_URL?.trim() || rustBaseUrl());
 }
 
-function normalizeRustBaseUrl(value: string) {
-  if (!value.trim()) {
-    return null;
-  }
-
-  try {
-    const candidate = new URL(value);
-    return normalizeBaseUrl(candidate.toString());
-  } catch {
-    return null;
-  }
-}
-
-function normalizeRustApiCandidate(value?: string) {
-  if (!value) {
-    return null;
-  }
-
-  const normalized = normalizeRustBaseUrl(value);
-  return normalized ? normalizeRustApiBase(normalized) : null;
-}
-
-function shouldTryNextBackendCandidate(status: number) {
-  return status === 404 || status === 405 || status === 500 || status >= 502;
-}
-
-export function rustBaseCandidates(preferredBaseUrl?: string) {
-  const candidates = [
-    preferredBaseUrl,
-    process.env.TJARVIS_RUST_BASE_URL,
-    inferRustBaseFromEnv(),
-    ...FALLBACK_RUST_BASE_URLS,
-  ];
-
-  const normalizedCandidates = candidates
-    .filter((value): value is string => typeof value === "string" && value.length > 0)
-    .map(normalizeRustBaseUrl);
-  return unique<string>([normalizeBaseUrl(DEFAULT_RUST_BASE_URL), ...normalizedCandidates]);
-}
-
-export function rustBaseUrl(preferredBaseUrl?: string) {
-  return rustBaseCandidates(preferredBaseUrl)[0] ?? normalizeBaseUrl(DEFAULT_RUST_BASE_URL);
-}
-
-export function rustApiBaseCandidates(preferredApiBaseUrl?: string) {
-  const candidates = [
-    preferredApiBaseUrl,
-    process.env.TJARVIS_API_BASE_URL,
-    ...rustBaseCandidates(),
-  ];
-  return unique<string>(candidates.map(normalizeRustApiCandidate));
-}
-
-export function rustApiBaseUrl(preferredApiBaseUrl?: string) {
-  return rustApiBaseCandidates(preferredApiBaseUrl)[0] ?? normalizeRustApiBase(rustBaseUrl());
-}
-
-export function buildRustUrl(path: string, baseUrl = rustBaseUrl()) {
-  const cleanPath = path.replace(/^\/+/, "");
-  return new URL(cleanPath, baseUrl);
-}
-
-export function rustProxyHeaders(request: Request) {
+function upstreamHeaders(request: Request) {
   const incoming = new URL(request.url);
-  const headers = new Headers(request.headers);
-  headers.delete("host");
-
-  if (!headers.has("x-forwarded-host")) {
-    headers.set("x-forwarded-host", incoming.host);
+  const headers = new Headers();
+  for (const name of ["accept", "content-type", "cookie", "origin", "sec-fetch-site"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
   }
-  if (!headers.has("x-forwarded-proto")) {
-    headers.set("x-forwarded-proto", incoming.protocol.replace(/:$/, ""));
-  }
-
+  headers.set("x-forwarded-host", request.headers.get("x-forwarded-host") || request.headers.get("host") || incoming.host);
+  headers.set("x-forwarded-proto", request.headers.get("x-forwarded-proto") || incoming.protocol.slice(0, -1));
   return headers;
 }
 
-export async function proxyRustRequestWithCandidates(
-  request: Request,
-  path: string,
-  candidates: string[]
-) {
-  const incoming = new URL(request.url);
-  const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  const requestHeaders = rustProxyHeaders(request);
-  const requestBody = hasBody ? await request.text() : undefined;
-
-  for (let index = 0; index < candidates.length; index += 1) {
-    const candidate = candidates[index];
-    const target = buildRustUrl(path, candidate);
-    target.search = incoming.search;
-
-    try {
-      const response = await fetch(target, {
-        method: request.method,
-        headers: requestHeaders,
-        body: requestBody,
-        cache: "no-store",
-        redirect: "manual",
-        duplex: "half",
-      } as RequestInit);
-
-      if (!response.ok && shouldTryNextBackendCandidate(response.status) && index < candidates.length - 1) {
-        continue;
-      }
-
-      const responseHeaders = new Headers(response.headers);
-      responseHeaders.delete("content-encoding");
-      responseHeaders.delete("content-length");
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: responseHeaders,
-      });
-    } catch {
-      continue;
+export async function proxyRustRequest(request: Request, path: string, api = false) {
+  try {
+    const target = new URL(api ? rustApiBaseUrl() : rustBaseUrl());
+    // Append path segments to the pinned backend without interpreting a
+    // decoded route parameter as a URL or allowing it to change the origin.
+    target.pathname += path;
+    target.search = new URL(request.url).search;
+    const response = await fetch(target, {
+      method: request.method,
+      headers: upstreamHeaders(request),
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    const headers = new Headers(response.headers);
+    for (const name of ["connection", "content-encoding", "content-length", "keep-alive", "transfer-encoding"]) {
+      headers.delete(name);
     }
+    headers.set("cache-control", "private, no-store");
+    return new Response(response.body, { status: response.status, headers });
+  } catch {
+    return Response.json(
+      { error: "TJARVIS Rust API request failed.", code: "ProxyError" },
+      { status: 502, headers: { "cache-control": "no-store" } },
+    );
   }
-
-  return Response.json(
-    {
-      error: "TJARVIS Rust API request failed.",
-      path,
-      code: "ProxyError",
-    },
-    { status: 502 }
-  );
-}
-
-export async function proxyRustRequest(request: Request, path: string, baseUrl = rustBaseUrl()) {
-  return proxyRustRequestWithCandidates(request, path, rustBaseCandidates(baseUrl));
 }

@@ -10,7 +10,7 @@ import {
   isTruthySearchFlag,
   normalizeAdminReturnTo,
 } from "@/lib/admin-auth";
-import { mockAdminOverview } from "@/lib/mock-admin-data";
+import { developerLoginEnabledForGuild } from "@/lib/admin-dev-login";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,20 +25,6 @@ import { Separator } from "@/components/ui/separator";
 import { LoginSessionToast } from "./login-session-toast";
 import styles from "./login-page.module.css";
 
-const ADMIN_LOGIN_ENV_PREFIX = "[admin-login-startup]";
-const ADMIN_LOGIN_ENV_REPORT = {
-  hasDevLoginUsername: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME?.trim()),
-  hasDevLoginPassword: Boolean(process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD?.trim()),
-  usernameLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME ?? "").trim().length,
-  passwordLength: (process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD ?? "").trim().length,
-};
-
-console.info(`${ADMIN_LOGIN_ENV_PREFIX} environment`, {
-  ...ADMIN_LOGIN_ENV_REPORT,
-  configured: ADMIN_LOGIN_ENV_REPORT.hasDevLoginUsername && ADMIN_LOGIN_ENV_REPORT.hasDevLoginPassword,
-  timestamp: new Date().toISOString(),
-});
-
 type AdminLoginPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
@@ -49,15 +35,12 @@ export const metadata = {
 
 export default async function AdminLoginPage({ searchParams }: AdminLoginPageProps) {
   const params = (await searchParams) ?? {};
-  const guildId = firstSearchParam(params.guild_id) ?? mockAdminOverview.guildId;
+  const guildId = firstSearchParam(params.guild_id) || process.env.DISCORD_DEV_GUILD_ID?.trim() || "";
   const returnTo = normalizeAdminReturnTo(firstSearchParam(params.return_to));
   const signedOut = isTruthySearchFlag(params.signed_out);
   const denied = firstSearchParam(params.error);
   const loginHref = discordLoginHref(guildId, returnTo);
-  const devLoginEnabled = Boolean(
-    process.env.TJARVIS_ADMIN_DEV_LOGIN_USERNAME?.trim() &&
-      process.env.TJARVIS_ADMIN_DEV_LOGIN_PASSWORD?.trim(),
-  );
+  const devLoginEnabled = developerLoginEnabledForGuild(guildId);
 
   return (
     <main className={styles.page}>
@@ -68,7 +51,7 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
             <span className={styles.brandMark}>TJ</span>
             <span className={styles.brandText}>
               <strong>TJARVIS V3</strong>
-              <small>{mockAdminOverview.guildName}</small>
+              <small>Owner console</small>
             </span>
           </div>
 
@@ -103,8 +86,7 @@ export default async function AdminLoginPage({ searchParams }: AdminLoginPagePro
           ) : null}
 
           <CardDescription className={styles.accessDescription}>
-            Authenticate with Discord to unlock protected controls. First use grants owner access; role rules can be
-            adjusted later in the admin panel.
+            Sign in with the configured Discord owner account or a role permitted for this server.
           </CardDescription>
 
           {devLoginEnabled ? (

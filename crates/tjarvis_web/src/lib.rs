@@ -1,3 +1,5 @@
+mod access;
+
 use anyhow::{Context, Result};
 use axum::{
     body::{Body, Bytes},
@@ -10,7 +12,7 @@ use axum::{
     http::StatusCode,
     response::{Html, IntoResponse, Redirect},
     routing::get,
-    Json, Router,
+    Extension, Form, Json, Router,
 };
 use axum::{routing::any, routing::patch, routing::post};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -23,9 +25,8 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::{
     collections::{BTreeSet, HashMap},
-    fs::{self, File},
+    fs,
     path::{Path as FsPath, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
     sync::Arc,
 };
 use tjarvis_config::AppConfig;
@@ -46,6 +47,17 @@ pub struct AppState {
     pub config: Arc<AppConfig>,
     pub pool: PgPool,
     pub started_at: DateTime<Utc>,
+}
+
+impl AppState {
+    /// A stale browser tab can request a stricter mode. Never allow it to
+    /// elevate the daemon or another concurrent request, even for provisioning.
+    fn restrict_writes(mut self, dry_run: bool) -> Self {
+        if dry_run && self.config.write_mode.allows_live_writes() {
+            Arc::make_mut(&mut self.config).write_mode = WriteMode::DryRun;
+        }
+        self
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -196,6 +208,7 @@ struct AdminRbacResponse {
 struct AdminWriteModeResponse {
     guild_id: String,
     write_mode: String,
+    requested_write_mode: Option<String>,
     default_write_mode: String,
     live_ready: bool,
 }
@@ -225,9 +238,11 @@ struct AdminAuthCallbackQuery {
     error: Option<String>,
     error_description: Option<String>,
 }
-#[derive(Debug, Deserialize)]
-struct AdminDevLoginQuery {
+#[derive(Deserialize)]
+struct AdminDevLoginForm {
+    #[serde(alias = "dev_username")]
     username: Option<String>,
+    #[serde(alias = "dev_password")]
     password: Option<String>,
     guild_id: Option<String>,
     return_to: Option<String>,
@@ -260,6 +275,8 @@ struct AdminSessionPayload {
     role_ids: Vec<String>,
     is_owner: bool,
     exp: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_binding: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -279,6 +296,8 @@ struct DiscordOAuthUserResponse {
 struct LogsQuery {
     guild_id: Option<String>,
     limit: Option<i64>,
+    #[serde(default)]
+    summary: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -354,6 +373,8 @@ struct WebhookTestResponse {
 
 #[derive(Debug, Deserialize)]
 struct WebhookCreateRequest {
+    #[serde(default)]
+    dry_run: bool,
     guild_id: String,
     channel_id: String,
     name: String,
@@ -398,6 +419,8 @@ struct DiscordCacheSyncResult {
 
 #[derive(Debug, Deserialize)]
 struct WebhookSendRequest {
+    #[serde(default)]
+    dry_run: bool,
     content: String,
     alias: Option<String>,
     avatar_url: Option<String>,
@@ -427,6 +450,7 @@ struct WebhookSendResponse {
 #[derive(Debug, Deserialize)]
 struct WebhookDeliveryQuery {
     guild_id: Option<String>,
+    module_key: Option<String>,
     limit: Option<i64>,
 }
 
@@ -474,6 +498,8 @@ struct WebhookDeliveryEnqueueResponse {
 
 #[derive(Debug, Deserialize)]
 struct EventSourceCreateRequest {
+    #[serde(default)]
+    dry_run: bool,
     guild_id: String,
     source_kind: String,
     name: String,
@@ -527,6 +553,8 @@ struct ScheduledAnnouncementQuery {
 
 #[derive(Debug, Deserialize)]
 struct ScheduledAnnouncementCreateRequest {
+    #[serde(default)]
+    dry_run: bool,
     guild_id: String,
     channel_id: String,
     content: serde_json::Value,
@@ -588,6 +616,8 @@ struct EventReminderQuery {
 
 #[derive(Debug, Deserialize)]
 struct EventReminderCreateRequest {
+    #[serde(default)]
+    dry_run: bool,
     channel_id: String,
     remind_at: DateTime<Utc>,
     alias: Option<String>,
@@ -604,6 +634,8 @@ struct EventReminderCreateResponse {
 
 #[derive(Debug, Deserialize)]
 struct EventAnnounceRequest {
+    #[serde(default)]
+    dry_run: bool,
     channel_id: String,
     alias: Option<String>,
     avatar_url: Option<String>,
@@ -678,6 +710,7 @@ struct ModerationCaseNoteRequest {
 
 #[derive(Debug, Deserialize)]
 struct ModerationActionRequest {
+    actor_user_id: Option<String>,
     action_kind: String,
     reason: Option<String>,
     metadata: Option<serde_json::Value>,
@@ -792,6 +825,8 @@ struct RolePanelPreviewResponse {
 
 #[derive(Debug, Deserialize)]
 struct RolePanelPublishRequest {
+    #[serde(default)]
+    dry_run: bool,
     actor_user_id: Option<String>,
 }
 
@@ -1392,25 +1427,28 @@ const MODULE_CATALOG: &[(&str, &str, &str, bool)] = &[
 ];
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let public_routes = Router::new()
         .route("/", get(admin_root))
         .route("/_next/{*path}", any(next_frontend_asset))
         .route("/legal/privacy", get(privacy_page))
         .route("/legal/gdpr", get(gdpr_page))
         .route("/admin", any(admin_overview))
         .route("/admin/{page}", any(admin_named_page))
+        .route("/admin/{page}/{*rest}", any(next_frontend_asset))
         .route("/admin/auth/discord/start", get(admin_discord_auth_start))
         .route(
             "/admin/auth/discord/callback",
             get(admin_discord_auth_callback),
         )
-        .route("/admin/auth/dev/login", get(admin_dev_login))
+        .route("/admin/auth/dev/login", post(admin_dev_login))
         .route("/admin/auth/logout", get(admin_logout))
         .route("/health", get(health))
         .route("/ready", get(ready))
-        .route("/api/status", get(status))
         .route("/api/tjarvis/{*path}", any(tjarvis_api_bridge))
-        .route("/api/admin/session", get(admin_session))
+        .route("/api/admin/session", get(admin_session));
+
+    Router::new()
+        .route("/api/status", get(status))
         .route("/api/admin/overview", get(admin_api_overview))
         .route("/api/doctor", get(doctor))
         .route("/api/logs", get(logs))
@@ -1507,7 +1545,7 @@ pub fn router(state: AppState) -> Router {
             "/api/translation/groups/{id}/test",
             post(test_translation_group),
         )
-        .route("/api/translation/mesh", post(update_translation_mesh))
+        .route("/api/translation/mesh", post(create_translation_group))
         .route("/api/events", get(events))
         .route(
             "/api/events/sources",
@@ -1535,7 +1573,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/events/reminders/{id}", get(event_reminder))
         .route("/api/events/{id}/reminders", post(create_event_reminder))
         .route("/api/events/{id}/announce", post(announce_event))
-        .route("/api/events/schedule", post(schedule_event))
+        .route("/api/events/schedule", post(create_scheduled_announcement))
         .route(
             "/api/automod/rules",
             get(automod_rules).post(create_automod_rule),
@@ -1695,7 +1733,12 @@ pub fn router(state: AppState) -> Router {
             get(music_tracks).post(add_music_track),
         )
         .route("/api/music/tracks/{id}", patch(patch_music_track))
-        .layer(TraceLayer::new_for_http())
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), access::guard))
+        .merge(public_routes)
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<Body>| {
+            // OAuth callback state and authorization codes must never enter traces.
+            tracing::debug_span!("request", method = %request.method(), path = %request.uri().path())
+        }))
         .with_state(state)
 }
 
@@ -1730,13 +1773,13 @@ async fn gdpr_page() -> Html<String> {
 }
 
 async fn next_frontend_asset(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     method: Method,
     headers: HeaderMap,
     uri: Uri,
     body: Bytes,
 ) -> axum::response::Response {
-    let Some(origin) = admin_frontend_origin() else {
+    let Some(origin) = state.config.admin_frontend_origin.as_deref() else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "admin frontend origin is not configured" })),
@@ -1744,7 +1787,7 @@ async fn next_frontend_asset(
             .into_response();
     };
 
-    proxy_http_request(&origin, &uri, None, method, headers, body).await
+    proxy_http_request(origin, &uri, None, method, headers, body).await
 }
 
 async fn admin_overview(
@@ -1755,8 +1798,8 @@ async fn admin_overview(
     Query(query): Query<AdminQuery>,
     body: Bytes,
 ) -> axum::response::Response {
-    if let Some(origin) = admin_frontend_origin() {
-        return proxy_http_request(&origin, &uri, None, method, headers, body).await;
+    if let Some(origin) = state.config.admin_frontend_origin.as_deref() {
+        return proxy_http_request(origin, &uri, None, method, headers, body).await;
     }
 
     render_admin(state, headers, query, tjarvis_ui::AdminPage::Overview).await
@@ -1771,8 +1814,8 @@ async fn admin_named_page(
     Path(page): Path<String>,
     body: Bytes,
 ) -> axum::response::Response {
-    if let Some(origin) = admin_frontend_origin() {
-        return proxy_http_request(&origin, &uri, None, method, headers, body).await;
+    if let Some(origin) = state.config.admin_frontend_origin.as_deref() {
+        return proxy_http_request(origin, &uri, None, method, headers, body).await;
     }
 
     let Some(page) = tjarvis_ui::AdminPage::from_slug(&page) else {
@@ -1794,19 +1837,20 @@ async fn tjarvis_api_bridge(
     uri: Uri,
     body: Bytes,
 ) -> axum::response::Response {
-    if let Some(origin) = admin_frontend_origin() {
-        return proxy_http_request(&origin, &uri, None, method, headers, body).await;
+    if path.split('/').next() == Some("tjarvis")
+        || path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.contains(['\\', '?', '#']))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let Some(origin) = state.config.admin_frontend_origin.as_deref() {
+        return proxy_http_request(origin, &uri, None, method, headers, body).await;
     }
 
     let origin = local_http_origin(&state);
-    let rewritten_path = format!("/api/{}", path.trim_start_matches('/'));
+    let rewritten_path = uri.path().replacen("/api/tjarvis/", "/api/", 1);
     proxy_http_request(&origin, &uri, Some(&rewritten_path), method, headers, body).await
-}
-
-fn admin_frontend_origin() -> Option<String> {
-    let value = std::env::var("TJARVIS_ADMIN_FRONTEND_ORIGIN").ok()?;
-    let trimmed = value.trim().trim_end_matches('/');
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn local_http_origin(state: &AppState) -> String {
@@ -1835,6 +1879,7 @@ async fn proxy_http_request(
         reqwest::Method::from_bytes(method.as_str().as_bytes()).unwrap_or(reqwest::Method::GET);
     let client = match reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(35))
         .build()
     {
         Ok(client) => client,
@@ -1909,39 +1954,56 @@ fn is_bridge_hop_header(name: &str) -> bool {
 
 fn bridge_error_response(
     context: &'static str,
-    error: impl std::fmt::Display,
+    _error: impl std::fmt::Display,
 ) -> axum::response::Response {
-    (
-        StatusCode::BAD_GATEWAY,
-        Json(json!({ "error": context, "detail": error.to_string() })),
-    )
-        .into_response()
+    (StatusCode::BAD_GATEWAY, Json(json!({ "error": context }))).into_response()
 }
 
 async fn render_admin(
     state: AppState,
     headers: HeaderMap,
-    query: AdminQuery,
+    mut query: AdminQuery,
     page: tjarvis_ui::AdminPage,
 ) -> axum::response::Response {
-    if admin_rbac_mode_enabled(&state) && read_admin_session(&state, &headers).is_none() {
-        let guild_id = query
-            .guild_id
-            .clone()
-            .or_else(|| state.config.discord.dev_guild_id.clone())
-            .unwrap_or_else(|| "system".to_owned());
-        let login_url = admin_login_url(&guild_id, &admin_return_to(&query, page));
-        let message = signed_out_query(&query)
-            .then(|| "Signed out. Your admin session has been cleared on this device.".to_owned());
-        return Html(tjarvis_ui::render_admin_login_page(
-            tjarvis_ui::AdminLoginModel {
-                instance_name: state.config.instance_name.clone(),
-                guild_id,
-                login_url,
-                message,
-            },
-        ))
-        .into_response();
+    let mut show_backup_details = true;
+    if admin_rbac_mode_enabled(&state) {
+        match access::current_session(&state, &headers).await {
+            Ok(Some(session)) => {
+                show_backup_details = session.is_owner;
+                if page == tjarvis_ui::AdminPage::Backups && !session.is_owner {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                if query
+                    .guild_id
+                    .as_ref()
+                    .is_some_and(|guild| guild != &session.guild_id)
+                {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                query.guild_id = Some(session.guild_id);
+            }
+            Err(response) => return response,
+            Ok(None) => {
+                let guild_id = query
+                    .guild_id
+                    .clone()
+                    .or_else(|| state.config.discord.dev_guild_id.clone())
+                    .unwrap_or_else(|| "system".to_owned());
+                let login_url = admin_login_url(&guild_id, &admin_return_to(&query, page));
+                let message = signed_out_query(&query).then(|| {
+                    "Signed out. Your admin session has been cleared on this device.".to_owned()
+                });
+                return Html(tjarvis_ui::render_admin_login_page(
+                    tjarvis_ui::AdminLoginModel {
+                        instance_name: state.config.instance_name.clone(),
+                        guild_id,
+                        login_url,
+                        message,
+                    },
+                ))
+                .into_response();
+            }
+        }
     }
 
     if let Some(response) = authorize_admin_read(&state, &headers) {
@@ -1949,7 +2011,22 @@ async fn render_admin(
     }
 
     match build_admin_model(&state, query.guild_id, query.channel_id, page).await {
-        Ok(model) => Html(tjarvis_ui::render_admin_page(model)).into_response(),
+        Ok(mut model) => {
+            if !show_backup_details {
+                // Keep the aggregate posture on Overview without leaking server paths.
+                model.backups.backup_dir.clear();
+                for item in model
+                    .backups
+                    .items
+                    .iter_mut()
+                    .chain(model.backups.latest.iter_mut())
+                {
+                    item.filename = "Owner only".into();
+                    item.path.clear();
+                }
+            }
+            Html(tjarvis_ui::render_admin_page(model)).into_response()
+        }
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Html(render_admin_error(&error.to_string())),
@@ -2061,7 +2138,7 @@ async fn admin_discord_auth_callback(
     else {
         return admin_login_error(&state, None, "Discord login state is invalid");
     };
-    if oauth_state.exp < Utc::now().timestamp() {
+    if oauth_state.exp <= Utc::now().timestamp() {
         return admin_login_error(&state, Some(oauth_state.guild_id), "Discord login expired");
     }
 
@@ -2145,6 +2222,7 @@ async fn admin_discord_auth_callback(
         is_owner,
         exp: (Utc::now() + ChronoDuration::seconds(state.config.admin_session_ttl_seconds as i64))
             .timestamp(),
+        dev_binding: None,
     };
     let session_token = match encode_signed_payload(&secret, &session) {
         Ok(value) => value,
@@ -2179,48 +2257,36 @@ async fn admin_discord_auth_callback(
 async fn admin_dev_login(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<AdminDevLoginQuery>,
+    Form(form): Form<AdminDevLoginForm>,
 ) -> axum::response::Response {
-    let dev_username = match std::env::var("TJARVIS_ADMIN_DEV_LOGIN_USERNAME")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    if !admin_rbac_mode_enabled(&state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site == "cross-site")
     {
-        Some(value) => value,
-        None => {
-            return admin_login_error(
-                &state,
-                None,
-                "Developer login is not configured",
-            );
-        }
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let guild_id = form
+        .guild_id
+        .clone()
+        .or_else(|| state.config.discord.dev_guild_id.clone())
+        .unwrap_or_default();
+    let Some(login) = state.config.development_login_for(&guild_id) else {
+        return StatusCode::FORBIDDEN.into_response();
     };
-
-    let dev_password = match std::env::var("TJARVIS_ADMIN_DEV_LOGIN_PASSWORD")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => value,
-        None => {
-            return admin_login_error(
-                &state,
-                None,
-                "Developer login is not configured",
-            );
-        }
-    };
-
-    let Some(username) = query.username.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
-        return admin_login_error(&state, None, "Developer login is missing username");
-    };
-    let Some(password) = query.password.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
-        return admin_login_error(&state, None, "Developer login is missing password");
-    };
-
-    if !constant_time_eq(username.as_bytes(), dev_username.as_bytes())
-        || !constant_time_eq(password.as_bytes(), dev_password.as_bytes())
-    {
+    let username = form.username.as_deref().unwrap_or_default().trim();
+    let password = form.password.as_deref().unwrap_or_default().trim();
+    let username_matches = constant_time_eq(
+        username.as_bytes(),
+        login.username.expose_secret().as_bytes(),
+    );
+    let password_matches = constant_time_eq(
+        password.as_bytes(),
+        login.password.expose_secret().as_bytes(),
+    );
+    if !username_matches || !password_matches {
         return admin_login_error(&state, None, "Developer credentials are invalid");
     }
 
@@ -2232,19 +2298,8 @@ async fn admin_dev_login(
         );
     };
 
-    let guild_id = query
-        .guild_id
-        .or_else(|| state.config.discord.dev_guild_id.clone())
-        .unwrap_or_default();
-    if !is_discord_snowflake(&guild_id) {
-        return admin_login_error(
-            &state,
-            Some(guild_id),
-            "Select a Discord guild before login",
-        );
-    }
-
-    let return_to = sanitize_return_to(query.return_to.as_deref());
+    let dev_binding = developer_session_binding(&secret, &guild_id, login);
+    let return_to = sanitize_return_to(form.return_to.as_deref());
     let session = AdminSessionPayload {
         guild_id,
         user_id: format!("dev:{username}"),
@@ -2253,6 +2308,7 @@ async fn admin_dev_login(
         is_owner: true,
         exp: (Utc::now() + ChronoDuration::seconds(state.config.admin_session_ttl_seconds as i64))
             .timestamp(),
+        dev_binding: Some(dev_binding),
     };
 
     let session_token = match encode_signed_payload(&secret, &session) {
@@ -2304,25 +2360,32 @@ async fn admin_logout(
 }
 
 async fn admin_session(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
-    let session = read_admin_session(&state, &headers);
+    let session = match access::current_session(&state, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
     let expires_at = session
         .as_ref()
         .and_then(|session| DateTime::<Utc>::from_timestamp(session.exp, 0));
-    Json(AdminSessionResponse {
-        authenticated: session.is_some(),
-        guild_id: session.as_ref().map(|session| session.guild_id.clone()),
-        user_id: session.as_ref().map(|session| session.user_id.clone()),
-        username: session.as_ref().map(|session| session.username.clone()),
-        is_owner: session
-            .as_ref()
-            .map(|session| session.is_owner)
-            .unwrap_or(false),
-        role_ids: session
-            .as_ref()
-            .map(|session| session.role_ids.clone())
-            .unwrap_or_default(),
-        expires_at,
-    })
+    (
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(AdminSessionResponse {
+            authenticated: session.is_some(),
+            guild_id: session.as_ref().map(|session| session.guild_id.clone()),
+            user_id: session.as_ref().map(|session| session.user_id.clone()),
+            username: session.as_ref().map(|session| session.username.clone()),
+            is_owner: session
+                .as_ref()
+                .map(|session| session.is_owner)
+                .unwrap_or(false),
+            role_ids: session
+                .as_ref()
+                .map(|session| session.role_ids.clone())
+                .unwrap_or_default(),
+            expires_at,
+        }),
+    )
+        .into_response()
 }
 
 async fn admin_api_overview(
@@ -2404,7 +2467,7 @@ async fn update_admin_rbac(
     let mut role_ids = Vec::new();
     for role_id in request.role_ids {
         let role_id = role_id.trim().to_owned();
-        if role_id.is_empty() {
+        if role_id.is_empty() || role_id == guild_id {
             continue;
         }
         if let Err(error) = tjarvis_roles::validate_role_id(&role_id) {
@@ -2419,9 +2482,26 @@ async fn update_admin_rbac(
         }
     }
 
+    let owner_bypass = request.owner_bypass.unwrap_or(true);
+    if !owner_bypass {
+        let cached = match tjarvis_db::list_discord_roles_cache(&state.pool, guild_id).await {
+            Ok(roles) => roles,
+            Err(error) => return automation_error_response(error),
+        };
+        if !cached.iter().any(|role| role_ids.contains(&role.role_id)) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(
+                    json!({"error": "Allow owner bypass or select at least one synced admin role"}),
+                ),
+            )
+                .into_response();
+        }
+    }
+
     let value = json!({
         "role_ids": role_ids,
-        "owner_bypass": request.owner_bypass.unwrap_or(true),
+        "owner_bypass": owner_bypass,
         "source": "admin_ui",
     });
 
@@ -2466,18 +2546,29 @@ async fn admin_write_mode_status(
                 .into_response()
         }
     };
-    let mode = effective_write_mode(&state.config, requested.as_deref());
+    Json(write_mode_response(
+        &state.config,
+        guild_id,
+        requested.as_deref(),
+    ))
+    .into_response()
+}
 
-    (
-        StatusCode::OK,
-        Json(AdminWriteModeResponse {
-            guild_id,
-            write_mode: mode.as_str().to_owned(),
-            default_write_mode: state.config.write_mode.as_str().to_owned(),
-            live_ready: mode.allows_live_writes(),
-        }),
-    )
-        .into_response()
+fn write_mode_response(
+    config: &AppConfig,
+    guild_id: String,
+    requested: Option<&str>,
+) -> AdminWriteModeResponse {
+    let mode = config.write_mode.for_guild(requested);
+    AdminWriteModeResponse {
+        guild_id,
+        write_mode: mode.as_str().to_owned(),
+        requested_write_mode: requested
+            .and_then(|value| value.parse::<WriteMode>().ok())
+            .map(|mode| mode.as_str().to_owned()),
+        default_write_mode: config.write_mode.as_str().to_owned(),
+        live_ready: mode.allows_live_writes(),
+    }
 }
 
 async fn update_admin_write_mode(
@@ -2507,6 +2598,13 @@ async fn update_admin_write_mode(
                 .into_response()
         }
     };
+    if write_mode.allows_live_writes() && !state.config.write_mode.allows_live_writes() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Global Test mode blocks Live Discord. No change was saved." })),
+        )
+            .into_response();
+    }
     let value = json!({
         "write_mode": write_mode.as_str(),
         "source": "admin_ui",
@@ -2521,16 +2619,12 @@ async fn update_admin_write_mode(
     )
     .await
     {
-        Ok(_) => (
-            StatusCode::OK,
-            Json(AdminWriteModeResponse {
-                guild_id: guild_id.to_owned(),
-                write_mode: write_mode.as_str().to_owned(),
-                default_write_mode: state.config.write_mode.as_str().to_owned(),
-                live_ready: write_mode.allows_live_writes(),
-            }),
-        )
-            .into_response(),
+        Ok(_) => Json(write_mode_response(
+            &state.config,
+            guild_id.to_owned(),
+            Some(write_mode.as_str()),
+        ))
+        .into_response(),
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": error.to_string() })),
@@ -2550,13 +2644,12 @@ async fn build_admin_model(
         .unwrap_or_else(|| "system".to_owned());
     let database_ready = tjarvis_db::check(&state.pool).await.is_ok();
     let discord_plan = tjarvis_discord::plan(&state.config);
-    let doctor = tjarvis_doctor::run_initial(&state.config, &state.pool).await;
-    let runtime_write_mode = requested_write_mode(&state.pool, &guild_id)
-        .await
-        .ok()
-        .flatten();
-    let effective_runtime_write_mode =
-        effective_write_mode(&state.config, runtime_write_mode.as_deref());
+    let doctor = tjarvis_doctor::run_for_guild(&state.config, &state.pool, &guild_id).await;
+    let runtime_write_mode = requested_write_mode(&state.pool, &guild_id).await?;
+    let effective_runtime_write_mode = state
+        .config
+        .write_mode
+        .for_guild(runtime_write_mode.as_deref());
     let modules = admin_modules(&state.pool, &guild_id).await?;
     let audit_events = tjarvis_db::list_recent_audit_log(&state.pool, Some(&guild_id), 80)
         .await?
@@ -2594,7 +2687,8 @@ async fn build_admin_model(
         .filter(|issue| issue.status == "blocked")
         .count();
     let translation_mesh_issue_count = translation_mesh_doctor.issues.len();
-    let (guilds, channels, roles) = admin_discord_cache(&state.pool, &guild_id).await?;
+    let (guilds, channels, roles) =
+        admin_discord_cache(&state.pool, &guild_id, admin_rbac_mode_enabled(state)).await?;
     let event_sources = tjarvis_db::list_event_sources(&state.pool, &guild_id)
         .await?
         .into_iter()
@@ -3162,7 +3256,7 @@ fn admin_overview_activity(model: &tjarvis_ui::AdminUiModel) -> Vec<AdminOvervie
             time: event.created_at.format("%Y-%m-%d %H:%M").to_string(),
             route: admin_overview_route_code(event.module_key.as_deref()),
             actor: if event.actor_user_id.is_some() {
-                "owner".to_owned()
+                "operator".to_owned()
             } else {
                 "system".to_owned()
             },
@@ -3196,7 +3290,7 @@ fn admin_overview_route_code(module_key: Option<&str>) -> String {
 }
 
 fn admin_overview_activity_summary(event: &tjarvis_ui::AdminAuditEvent) -> String {
-    let action = event.action.replace('_', " ").replace('-', " ");
+    let action = event.action.replace(['_', '-'], " ");
     match event.module_key.as_deref() {
         Some(module) if !module.trim().is_empty() => format!("{module}: {action}"),
         _ => action,
@@ -3221,7 +3315,7 @@ fn admin_overview_backup(model: &tjarvis_ui::AdminUiModel) -> AdminOverviewBacku
             AdminOverviewBackup {
                 label: "Backup safety net",
                 detail: format!("Latest backup is {}.", latest.verification_status),
-                state: if status.contains("verified") || status == "ok" {
+                state: if matches!(status.as_str(), "verified" | "ok") {
                     "ok"
                 } else if status.contains("failed") || status.contains("error") {
                     "blocked"
@@ -3256,7 +3350,9 @@ async fn admin_rbac(pool: &PgPool, guild_id: &str) -> Result<tjarvis_ui::AdminRb
                 .iter()
                 .filter_map(serde_json::Value::as_str)
                 .map(str::trim)
-                .filter(|value| !value.is_empty())
+                // Older policies could include the guild's implicit @everyone role.
+                // Apply the same exclusion as the write endpoint on every read.
+                .filter(|value| !value.is_empty() && *value != guild_id)
                 .map(ToOwned::to_owned)
                 .collect::<Vec<_>>()
         })
@@ -3275,6 +3371,7 @@ async fn admin_rbac(pool: &PgPool, guild_id: &str) -> Result<tjarvis_ui::AdminRb
 
 async fn admin_modules(pool: &PgPool, guild_id: &str) -> Result<Vec<tjarvis_ui::AdminModule>> {
     let persisted = tjarvis_db::list_modules(pool, guild_id).await?;
+    let guild_allowed = tjarvis_db::guild_is_allowed(pool, guild_id).await?;
     Ok(MODULE_CATALOG
         .iter()
         .map(|(module_key, display_name, phase, implemented)| {
@@ -3285,7 +3382,7 @@ async fn admin_modules(pool: &PgPool, guild_id: &str) -> Result<Vec<tjarvis_ui::
                 module_key: (*module_key).to_owned(),
                 display_name: (*display_name).to_owned(),
                 phase: (*phase).to_owned(),
-                enabled: record.is_some_and(|record| record.enabled),
+                enabled: guild_allowed && record.is_none_or(|record| record.enabled),
                 implemented: *implemented,
                 readiness: if *implemented {
                     Readiness::Ok
@@ -3302,6 +3399,7 @@ async fn admin_modules(pool: &PgPool, guild_id: &str) -> Result<Vec<tjarvis_ui::
 async fn admin_discord_cache(
     pool: &PgPool,
     selected_guild_id: &str,
+    scoped: bool,
 ) -> Result<(
     Vec<tjarvis_ui::AdminDiscordGuild>,
     Vec<tjarvis_ui::AdminDiscordChannel>,
@@ -3313,6 +3411,9 @@ async fn admin_discord_cache(
     let mut selected_roles = Vec::new();
 
     for guild in guild_records {
+        if scoped && guild.guild_id != selected_guild_id {
+            continue;
+        }
         let channel_records =
             tjarvis_db::list_discord_channels_cache(pool, &guild.guild_id).await?;
         if guild.guild_id == selected_guild_id {
@@ -3811,12 +3912,22 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
     .into_response()
 }
 
-async fn doctor(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+async fn doctor(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ModuleQuery>,
+) -> impl IntoResponse {
     if let Some(response) = authorize_admin_read(&state, &headers) {
         return response;
     }
 
-    Json(tjarvis_doctor::run_initial(&state.config, &state.pool).await).into_response()
+    let report = match query.guild_id {
+        Some(guild_id) => {
+            tjarvis_doctor::run_for_guild(&state.config, &state.pool, &guild_id).await
+        }
+        None => tjarvis_doctor::run_initial(&state.config, &state.pool).await,
+    };
+    Json(report).into_response()
 }
 
 async fn logs(
@@ -3828,14 +3939,19 @@ async fn logs(
         return response;
     }
 
-    match tjarvis_db::list_recent_audit_log(
-        &state.pool,
-        query.guild_id.as_deref(),
-        query.limit.unwrap_or(50),
-    )
-    .await
-    {
-        Ok(logs) => (StatusCode::OK, Json(json!({ "logs": logs }))).into_response(),
+    let guild = query.guild_id.as_deref();
+    let limit = query.limit.unwrap_or(50);
+    let result = if query.summary {
+        tjarvis_db::list_recent_audit_summary(&state.pool, guild, limit)
+            .await
+            .map(|logs| json!({ "logs": logs }))
+    } else {
+        tjarvis_db::list_recent_audit_log(&state.pool, guild, limit)
+            .await
+            .map(|logs| json!({ "logs": logs }))
+    };
+    match result {
+        Ok(payload) => Json(payload).into_response(),
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": error.to_string() })),
@@ -3850,7 +3966,15 @@ async fn discord_guilds(State(state): State<AppState>, headers: HeaderMap) -> im
     }
 
     match tjarvis_db::list_discord_guilds_cache(&state.pool).await {
-        Ok(guilds) => (StatusCode::OK, Json(json!({ "guilds": guilds }))).into_response(),
+        Ok(mut guilds) => {
+            if admin_rbac_mode_enabled(&state) {
+                let Some(session) = read_admin_session(&state, &headers) else {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                };
+                guilds.retain(|guild| guild.guild_id == session.guild_id);
+            }
+            (StatusCode::OK, Json(json!({ "guilds": guilds }))).into_response()
+        }
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": error.to_string() })),
@@ -3868,7 +3992,9 @@ async fn sync_discord_channels(
         return response;
     }
 
-    match sync_discord_cache_for_guild(&state, &guild_id, None).await {
+    let session = read_admin_session(&state, &headers);
+    let actor = session.as_ref().map(|s| s.user_id.as_str());
+    match sync_discord_cache_for_guild(&state, &guild_id, actor).await {
         Ok(result) => (
             StatusCode::OK,
             Json(json!({
@@ -4171,7 +4297,12 @@ async fn verify_backup(
         }
     };
 
-    match verify_backup_file(&path) {
+    let archive = path.clone();
+    let verified = tokio::task::spawn_blocking(move || tjarvis_db::backups::verify(&archive))
+        .await
+        .context("backup verification task failed")
+        .and_then(|result| result);
+    match verified {
         Ok(()) => (
             StatusCode::OK,
             Json(BackupVerifyResponse {
@@ -4218,6 +4349,10 @@ async fn modules(
     Query(query): Query<ModuleQuery>,
 ) -> impl IntoResponse {
     let guild_id = query.guild_id.unwrap_or_else(|| "system".to_owned());
+    let guild_allowed = match tjarvis_db::guild_is_allowed(&state.pool, &guild_id).await {
+        Ok(allowed) => allowed,
+        Err(error) => return automation_error_response(error),
+    };
     let persisted = match tjarvis_db::list_modules(&state.pool, &guild_id).await {
         Ok(records) => records,
         Err(error) => {
@@ -4241,7 +4376,7 @@ async fn modules(
                 module_key,
                 display_name,
                 phase,
-                enabled: record.is_some_and(|record| record.enabled),
+                enabled: guild_allowed && record.is_none_or(|record| record.enabled),
                 implemented: *implemented,
                 readiness: if *implemented {
                     Readiness::Ok
@@ -4374,6 +4509,7 @@ async fn create_webhook(
     headers: HeaderMap,
     Json(request): Json<WebhookCreateRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -4397,29 +4533,17 @@ async fn create_webhook(
         }
     };
 
-    let requested_write_mode = match requested_write_mode(&state.pool, &request.guild_id).await {
-        Ok(write_mode) => write_mode,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": error.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    let live_allowed =
-        effective_write_mode(&state.config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_webhook_blockers(&state.config, live_allowed);
+    let blockers =
+        match webhook_blockers(&state, &request.guild_id, &request.channel_id, true).await {
+            Ok(blockers) => blockers,
+            Err(error) => return automation_error_response(error),
+        };
     if !blockers.is_empty() {
         return create_webhook_record(
             &state,
             &request,
             avatar_url.as_deref(),
-            None,
-            None,
-            "dry_run",
-            true,
-            blockers,
+            WebhookProvision::DryRun(blockers),
         )
         .await;
     }
@@ -4465,11 +4589,10 @@ async fn create_webhook(
                 &state,
                 &request,
                 avatar_url.as_deref(),
-                Some(created.id.as_str()),
-                Some(sealed_token.as_str()),
-                "active",
-                false,
-                Vec::new(),
+                WebhookProvision::Active {
+                    discord_id: &created.id,
+                    sealed_token: &sealed_token,
+                },
             )
             .await
         }
@@ -4594,6 +4717,7 @@ async fn patch_webhook(
 async fn delete_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<Uuid>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
@@ -4624,7 +4748,7 @@ async fn delete_webhook(
         &existing.name,
         existing.avatar_url.as_deref(),
         "disabled",
-        None,
+        actor.as_deref(),
     )
     .await
     {
@@ -4653,10 +4777,32 @@ async fn check_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
+    body: Bytes,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
+
+    // Existing CLI clients post no body. A present mode must be a boolean.
+    #[derive(Deserialize)]
+    struct Options {
+        #[serde(default)]
+        dry_run: bool,
+    }
+    let state = if body.is_empty() {
+        state
+    } else {
+        match serde_json::from_slice::<Options>(&body) {
+            Ok(options) => state.restrict_writes(options.dry_run),
+            Err(_) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error":"Invalid check options"})),
+                )
+                    .into_response()
+            }
+        }
+    };
 
     let webhook = match tjarvis_db::get_webhook_private(&state.pool, id).await {
         Ok(Some(webhook)) => webhook,
@@ -4684,19 +4830,11 @@ async fn check_webhook(
             .into_response();
     }
 
-    let requested_write_mode = match requested_write_mode(&state.pool, &webhook.guild_id).await {
-        Ok(write_mode) => write_mode,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": error.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    let live_allowed =
-        effective_write_mode(&state.config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_webhook_blockers(&state.config, live_allowed);
+    let blockers =
+        match webhook_blockers(&state, &webhook.guild_id, &webhook.channel_id, false).await {
+            Ok(blockers) => blockers,
+            Err(error) => return automation_error_response(error),
+        };
     if !blockers.is_empty() {
         let _ = tjarvis_db::record_webhook_health_check(
             &state.pool,
@@ -4797,6 +4935,7 @@ async fn send_webhook(
     Path(id): Path<Uuid>,
     Json(request): Json<WebhookSendRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -4858,19 +4997,11 @@ async fn send_webhook(
             .into_response();
     }
 
-    let requested_write_mode = match requested_write_mode(&state.pool, &webhook.guild_id).await {
-        Ok(write_mode) => write_mode,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": error.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    let live_allowed =
-        effective_write_mode(&state.config, requested_write_mode.as_deref()).allows_live_writes();
-    let mut blockers = live_webhook_blockers(&state.config, live_allowed);
+    let mut blockers =
+        match webhook_blockers(&state, &webhook.guild_id, &webhook.channel_id, false).await {
+            Ok(blockers) => blockers,
+            Err(error) => return automation_error_response(error),
+        };
     if webhook.status != "active" {
         blockers.push(format!("posting identity status is {}", webhook.status));
     }
@@ -4981,9 +5112,10 @@ async fn webhook_deliveries(
         return response;
     }
 
-    match tjarvis_db::list_webhook_deliveries(
+    match tjarvis_db::list_module_webhook_deliveries(
         &state.pool,
         query.guild_id.as_deref(),
+        query.module_key.as_deref(),
         query.limit.unwrap_or(50),
     )
     .await
@@ -5257,6 +5389,7 @@ async fn create_scheduled_announcement(
     headers: HeaderMap,
     Json(request): Json<ScheduledAnnouncementCreateRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -5282,7 +5415,7 @@ async fn create_scheduled_announcement(
         )
             .into_response();
     }
-    if let Err(error) = ensure_automation_channel_ready(
+    let channel = match ensure_automation_channel_ready(
         &state,
         request.guild_id.trim(),
         request.channel_id.trim(),
@@ -5292,8 +5425,9 @@ async fn create_scheduled_announcement(
     )
     .await
     {
-        return automation_error_response(error);
-    }
+        Ok(channel) => channel,
+        Err(error) => return automation_error_response(error),
+    };
 
     match tjarvis_db::create_scheduled_announcement(
         &state.pool,
@@ -5302,6 +5436,7 @@ async fn create_scheduled_announcement(
             channel_id: request.channel_id.trim(),
             content: request.content,
             scheduled_for: request.scheduled_for,
+            dry_run: !channel.live_allowed,
             actor_user_id: request.actor_user_id.as_deref(),
         },
     )
@@ -5613,6 +5748,7 @@ async fn create_event_reminder(
     }
 
     let EventReminderCreateRequest {
+        dry_run,
         channel_id,
         remind_at,
         alias,
@@ -5621,6 +5757,7 @@ async fn create_event_reminder(
         actor_user_id,
     } = request;
 
+    let state = state.restrict_writes(dry_run);
     let channel_id = channel_id.trim().to_owned();
     if channel_id.is_empty() {
         return (
@@ -5670,7 +5807,7 @@ async fn create_event_reminder(
             json!({ "payload": payload })
         }
     };
-    if let Err(error) = ensure_automation_channel_ready(
+    let channel = match ensure_automation_channel_ready(
         &state,
         &event.guild_id,
         &channel_id,
@@ -5680,8 +5817,9 @@ async fn create_event_reminder(
     )
     .await
     {
-        return automation_error_response(error);
-    }
+        Ok(channel) => channel,
+        Err(error) => return automation_error_response(error),
+    };
 
     match tjarvis_db::create_event_reminder(
         &state.pool,
@@ -5691,6 +5829,7 @@ async fn create_event_reminder(
             channel_id: &channel_id,
             content,
             remind_at,
+            dry_run: !channel.live_allowed,
             actor_user_id: actor_user_id.as_deref(),
         },
     )
@@ -5729,6 +5868,7 @@ async fn create_event_source(
     headers: HeaderMap,
     Json(request): Json<EventSourceCreateRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -5833,13 +5973,14 @@ async fn patch_event_source(
 async fn delete_event_source(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<Uuid>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
 
-    match tjarvis_db::delete_event_source(&state.pool, id, None).await {
+    match tjarvis_db::delete_event_source(&state.pool, id, actor.as_deref()).await {
         Ok(Some(source)) => (StatusCode::OK, Json(json!(source))).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
@@ -5944,6 +6085,13 @@ async fn ingest_event_source(
                 .into_response();
         }
     };
+    if !source.enabled {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "Enable the event source before importing events"})),
+        )
+            .into_response();
+    }
     let kind = match tjarvis_events::EventSourceKind::parse(&source.source_kind) {
         Ok(kind) => kind,
         Err(error) => {
@@ -5981,35 +6129,16 @@ async fn ingest_event_source(
     )
     .await
     {
-        Ok(records) => {
-            let run_id = match tjarvis_db::record_event_source_run(
-                &state.pool,
-                source.id,
-                "succeeded",
-                None,
-            )
-            .await
-            {
-                Ok(run_id) => run_id,
-                Err(error) => {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "error": error.to_string() })),
-                    )
-                        .into_response();
-                }
-            };
-            (
-                StatusCode::OK,
-                Json(json!(EventFeedIngestResponse {
-                    source_id: source.id.to_string(),
-                    run_id: run_id.to_string(),
-                    count: records.len(),
-                    events: records,
-                })),
-            )
-                .into_response()
-        }
+        Ok((run_id, records)) => (
+            StatusCode::OK,
+            Json(json!(EventFeedIngestResponse {
+                source_id: source.id.to_string(),
+                run_id: run_id.to_string(),
+                count: records.len(),
+                events: records,
+            })),
+        )
+            .into_response(),
         Err(error) => {
             let _ = tjarvis_db::record_event_source_run(
                 &state.pool,
@@ -6083,6 +6212,7 @@ async fn announce_event(
     Path(id): Path<Uuid>,
     Json(request): Json<EventAnnounceRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -6122,7 +6252,6 @@ async fn announce_event(
     };
     let webhook_id = channel_ready.webhook_id;
     let dry_run = event_announcement_dry_run(channel_ready.live_allowed, webhook_id);
-    let post_status = if dry_run { "dry_run_queued" } else { "queued" };
     let idempotency_key = format!(
         "event-announcement:{}:{}:{}",
         event.instance_id,
@@ -6148,8 +6277,9 @@ async fn announce_event(
         }
     });
 
-    let delivery_id = match tjarvis_db::record_webhook_delivery_event(
+    let (event_post_id, delivery_id, job) = match tjarvis_db::queue_event_announcement(
         &state.pool,
+        event.instance_id,
         tjarvis_db::WebhookDeliveryDraft {
             webhook_id,
             guild_id: &event.guild_id,
@@ -6163,52 +6293,11 @@ async fn announce_event(
             response_metadata: serde_json::Value::Object(Default::default()),
             error: None,
         },
-    )
-    .await
-    {
-        Ok(delivery_id) => delivery_id,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": error.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    let event_post_id = match tjarvis_db::record_event_post(
-        &state.pool,
-        Some(event.instance_id),
-        request.channel_id.trim(),
-        Some(delivery_id),
-        post_status,
-        dry_run,
-    )
-    .await
-    {
-        Ok(event_post_id) => event_post_id,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": error.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    let job = match tjarvis_db::enqueue_webhook_delivery_job(
-        &state.pool,
-        delivery_id,
         request.actor_user_id.as_deref(),
     )
     .await
     {
-        Ok(Some(job)) => job,
-        Ok(None) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "event delivery disappeared before enqueue" })),
-            )
-                .into_response();
-        }
+        Ok(receipt) => receipt,
         Err(error) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -6359,13 +6448,14 @@ async fn patch_automod_rule(
 async fn delete_automod_rule(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<Uuid>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
 
-    match tjarvis_db::delete_automod_rule(&state.pool, id, None).await {
+    match tjarvis_db::delete_automod_rule(&state.pool, id, actor.as_deref()).await {
         Ok(Some(rule)) => (StatusCode::OK, Json(json!(rule))).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
@@ -6661,17 +6751,28 @@ async fn record_moderation_action(
                 .into_response();
         }
     };
+    // Apply the gates at receipt creation as well as execution. A request
+    // made in Test mode must never turn live while waiting in the job queue.
+    let dry_run = if request.dry_run.unwrap_or(true) {
+        true
+    } else {
+        match module_can_write(&state, &case.guild_id, tjarvis_moderation::MODULE_KEY).await {
+            Ok(allowed) => !allowed,
+            Err(error) => return automation_error_response(error),
+        }
+    };
     let plan = tjarvis_moderation::plan_action(
         action_kind,
         request.reason.clone(),
         request.metadata.unwrap_or_else(|| json!({})),
-        request.dry_run.unwrap_or(true),
+        dry_run,
     );
     let action = match tjarvis_db::record_moderation_action(
         &state.pool,
         tjarvis_db::ModerationActionDraft {
             moderation_case_id: Some(case.id),
             guild_id: &case.guild_id,
+            actor_user_id: request.actor_user_id.as_deref(),
             action_kind: plan.action_kind.as_str(),
             status: &plan.status,
             dry_run: plan.dry_run,
@@ -7520,6 +7621,7 @@ async fn publish_role_panel(
     Path(id): Path<Uuid>,
     Json(request): Json<RolePanelPublishRequest>,
 ) -> impl IntoResponse {
+    let state = state.restrict_writes(request.dry_run);
     if let Some(response) = authorize_write(&state, &headers) {
         return response;
     }
@@ -7617,9 +7719,20 @@ async fn publish_role_panel(
                 .into_response();
         }
     };
-    let live_allowed =
-        effective_write_mode(&state.config, requested_write_mode.as_deref()).allows_live_writes();
-    let mut blockers = live_webhook_blockers(&state.config, live_allowed);
+    let mut blockers = match webhook_blockers(&state, &panel.guild_id, channel_id, false).await {
+        Ok(blockers) => blockers,
+        Err(error) => return automation_error_response(error),
+    };
+    if !panel.enabled {
+        blockers.push("role panel is paused".to_owned());
+    }
+    match tjarvis_db::guild_allows_module(&state.pool, &panel.guild_id, tjarvis_roles::MODULE_KEY)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => blockers.push("Server or roles module is disabled".to_owned()),
+        Err(error) => return automation_error_response(error),
+    }
     if active_webhook.is_none() {
         blockers.push("no active webhook configured for channel".to_owned());
     }
@@ -8366,6 +8479,7 @@ async fn patch_alias(
 async fn delete_alias(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<Uuid>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
@@ -8396,7 +8510,7 @@ async fn delete_alias(
         &existing.alias,
         &existing.target,
         false,
-        None,
+        actor.as_deref(),
     )
     .await
     {
@@ -11122,6 +11236,7 @@ async fn patch_translation_route(
 async fn delete_translation_route(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
@@ -11136,7 +11251,7 @@ async fn delete_translation_route(
             .into_response();
     };
 
-    match tjarvis_db::delete_translation_route(&state.pool, id, None).await {
+    match tjarvis_db::delete_translation_route(&state.pool, id, actor.as_deref()).await {
         Ok(Some(route)) => (StatusCode::OK, Json(json!(route))).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
@@ -11637,6 +11752,7 @@ async fn patch_translation_group(
 async fn delete_translation_group(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Extension(access::Actor(actor)): Extension<access::Actor>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     if let Some(response) = authorize_write(&state, &headers) {
@@ -11651,7 +11767,7 @@ async fn delete_translation_group(
             .into_response();
     };
 
-    match tjarvis_db::delete_translation_group(&state.pool, id, None).await {
+    match tjarvis_db::delete_translation_group(&state.pool, id, actor.as_deref()).await {
         Ok(Some(group)) => (StatusCode::OK, Json(json!(group))).into_response(),
         Ok(None) => (
             StatusCode::NOT_FOUND,
@@ -12180,7 +12296,8 @@ async fn queue_polls_discord_delivery(
         draft.actor_user_id,
     )
     .await?;
-    let live_blockers = live_webhook_blockers(&state.config, channel_ready.live_allowed);
+    let live_blockers =
+        tjarvis_doctor::guild_webhook_blockers(&state.config, channel_ready.live_allowed);
     let dry_run = channel_ready.webhook_id.is_none() || !live_blockers.is_empty();
     let operation = if draft.target_message_id.is_some() {
         "edit"
@@ -12480,6 +12597,48 @@ fn event_summary_to_normalized(
     }
 }
 
+async fn module_can_write(state: &AppState, guild_id: &str, module_key: &str) -> Result<bool> {
+    let requested = requested_write_mode(&state.pool, guild_id).await?;
+    Ok(state
+        .config
+        .write_mode
+        .for_guild(requested.as_deref())
+        .allows_live_writes()
+        && tjarvis_db::guild_allows_module(&state.pool, guild_id, module_key).await?)
+}
+
+async fn webhook_blockers(
+    state: &AppState,
+    guild_id: &str,
+    channel_id: &str,
+    creating: bool,
+) -> Result<Vec<String>> {
+    let requested = requested_write_mode(&state.pool, guild_id).await?;
+    let live_allowed = state
+        .config
+        .write_mode
+        .for_guild(requested.as_deref())
+        .allows_live_writes();
+    let mut blockers = tjarvis_doctor::guild_webhook_blockers(&state.config, live_allowed);
+    if !tjarvis_db::guild_allows_module(&state.pool, guild_id, tjarvis_webhooks::MODULE_KEY).await?
+    {
+        blockers.push("Server or webhooks module is disabled".to_owned());
+    }
+    if blockers.is_empty() {
+        match tjarvis_db::get_discord_channel_cache(&state.pool, guild_id, channel_id).await? {
+            Some(channel) => {
+                if let Err(error) = validate_automation_channel(&channel, creating) {
+                    blockers.push(error.to_string());
+                }
+            }
+            None => {
+                blockers.push("Sync this server's channels before using this target.".to_owned())
+            }
+        }
+    }
+    Ok(blockers)
+}
+
 async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<String>> {
     Ok(
         tjarvis_db::get_guild_setting(pool, guild_id, RUNTIME_WRITE_MODE_SETTING)
@@ -12492,25 +12651,6 @@ async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<St
                     .map(str::to_owned)
             }),
     )
-}
-
-fn effective_write_mode(config: &AppConfig, requested: Option<&str>) -> WriteMode {
-    requested
-        .and_then(|value| value.parse::<WriteMode>().ok())
-        .unwrap_or(config.write_mode)
-}
-
-fn live_webhook_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
-    let mut blockers = tjarvis_doctor::live_webhook_blockers(config);
-    if live_allowed {
-        blockers.retain(|blocker| blocker != "TJARVIS write mode is Test mode");
-    } else if !blockers
-        .iter()
-        .any(|blocker| blocker == "guild runtime write mode is Test mode")
-    {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
-    }
-    blockers
 }
 
 fn event_announcement_dry_run(live_allowed: bool, webhook_id: Option<Uuid>) -> bool {
@@ -12665,16 +12805,33 @@ fn optional_webhook_status(value: Option<&str>) -> Result<Option<String>> {
     }
 }
 
+enum WebhookProvision<'a> {
+    DryRun(Vec<String>),
+    Active {
+        discord_id: &'a str,
+        sealed_token: &'a str,
+    },
+}
+
 async fn create_webhook_record(
     state: &AppState,
     request: &WebhookCreateRequest,
     avatar_url: Option<&str>,
-    discord_webhook_id: Option<&str>,
-    token_ciphertext: Option<&str>,
-    status: &str,
-    dry_run: bool,
-    blockers: Vec<String>,
+    provision: WebhookProvision<'_>,
 ) -> axum::response::Response {
+    let (discord_webhook_id, token_ciphertext, status, dry_run, blockers) = match provision {
+        WebhookProvision::DryRun(reasons) => (None, None, "dry_run", true, reasons),
+        WebhookProvision::Active {
+            discord_id,
+            sealed_token,
+        } => (
+            Some(discord_id),
+            Some(sealed_token),
+            "active",
+            false,
+            Vec::new(),
+        ),
+    };
     match tjarvis_db::create_webhook(
         &state.pool,
         tjarvis_db::NewWebhookRecord {
@@ -12729,10 +12886,14 @@ async fn ensure_automation_channel_ready(
     let active_webhook =
         tjarvis_db::get_active_webhook_for_channel(&state.pool, guild_id, channel_id).await?;
     let requested_write_mode = requested_write_mode(&state.pool, guild_id).await?;
+    let live_allowed = state
+        .config
+        .write_mode
+        .for_guild(requested_write_mode.as_deref())
+        .allows_live_writes();
     let live_allowed =
-        effective_write_mode(&state.config, requested_write_mode.as_deref()).allows_live_writes();
-    let live_blockers = live_webhook_blockers(&state.config, live_allowed);
-    let create_live_webhook = active_webhook.is_none() && live_allowed && live_blockers.is_empty();
+        tjarvis_doctor::guild_webhook_blockers(&state.config, live_allowed).is_empty();
+    let create_live_webhook = active_webhook.is_none() && live_allowed;
 
     let channel = match tjarvis_db::get_discord_channel_cache(&state.pool, guild_id, channel_id)
         .await?
@@ -12750,8 +12911,8 @@ async fn ensure_automation_channel_ready(
         }
     };
     validate_automation_channel(&channel, create_live_webhook)?;
-    ensure_modules_enabled(
-        state,
+    tjarvis_db::ensure_automation_modules(
+        &state.pool,
         guild_id,
         &[module_key, tjarvis_webhooks::MODULE_KEY],
         actor_user_id,
@@ -12923,27 +13084,6 @@ fn validate_automation_channel(
     Ok(())
 }
 
-async fn ensure_modules_enabled(
-    state: &AppState,
-    guild_id: &str,
-    module_keys: &[&str],
-    actor_user_id: Option<&str>,
-) -> Result<()> {
-    let existing = tjarvis_db::list_modules(&state.pool, guild_id).await?;
-    for module_key in module_keys {
-        if existing
-            .iter()
-            .any(|module| module.module_key == *module_key && module.enabled)
-        {
-            continue;
-        }
-        tjarvis_db::set_module_enabled(&state.pool, guild_id, module_key, true, actor_user_id)
-            .await?;
-    }
-
-    Ok(())
-}
-
 async fn ensure_dry_run_webhook_record(
     state: &AppState,
     guild_id: &str,
@@ -13102,7 +13242,7 @@ fn list_backup_files(config: &AppConfig) -> Result<Vec<BackupFileInfo>> {
         .filter_map(|entry| {
             let path = entry.path();
             let metadata = entry.metadata().ok()?;
-            if !metadata.is_file() {
+            if !metadata.is_file() || path.extension().is_none_or(|ext| ext != "dump") {
                 return None;
             }
             let modified_at = metadata.modified().ok().map(DateTime::<Utc>::from);
@@ -13142,29 +13282,14 @@ fn resolve_backup_path(backup_dir: &FsPath, requested: &str) -> Result<PathBuf> 
         .canonicalize()
         .with_context(|| format!("backup file does not exist: {}", candidate.display()))?;
 
-    if !candidate.starts_with(&backup_dir) {
-        anyhow::bail!("backup file must be inside the configured backup directory");
+    if candidate.parent() != Some(backup_dir.as_path())
+        || candidate.extension().is_none_or(|ext| ext != "dump")
+        || !candidate.is_file()
+    {
+        anyhow::bail!("select a .dump file in the configured backup directory");
     }
 
     Ok(candidate)
-}
-
-fn verify_backup_file(path: &FsPath) -> Result<()> {
-    let status = ProcessCommand::new("pg_restore")
-        .args(["--list"])
-        .stdin(Stdio::from(File::open(path).with_context(|| {
-            format!("failed to open {}", path.display())
-        })?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .status()
-        .context("failed to start pg_restore")?;
-
-    if !status.success() {
-        anyhow::bail!("pg_restore --list failed with status {status}");
-    }
-
-    Ok(())
 }
 
 fn admin_rbac_mode_enabled(state: &AppState) -> bool {
@@ -13180,13 +13305,56 @@ fn admin_session_secret(state: &AppState) -> Option<&str> {
 }
 
 fn read_admin_session(state: &AppState, headers: &HeaderMap) -> Option<AdminSessionPayload> {
+    if !admin_rbac_mode_enabled(state) {
+        return None;
+    }
     let secret = admin_session_secret(state)?;
     let token = cookie_value(headers, ADMIN_SESSION_COOKIE)?;
     let session = decode_signed_payload::<AdminSessionPayload>(secret, &token)?;
-    if session.exp < Utc::now().timestamp() {
+    if session.exp <= Utc::now().timestamp() || !is_discord_snowflake(&session.guild_id) {
+        return None;
+    }
+    if let Some(username) = session.user_id.strip_prefix("dev:") {
+        let login = state.config.development_login_for(&session.guild_id)?;
+        let expected = developer_session_binding(secret, &session.guild_id, login);
+        if !session.is_owner
+            || !session.role_ids.is_empty()
+            || !constant_time_eq(
+                username.as_bytes(),
+                login.username.expose_secret().as_bytes(),
+            )
+            || !session
+                .dev_binding
+                .as_deref()
+                .is_some_and(|binding| constant_time_eq(binding.as_bytes(), expected.as_bytes()))
+        {
+            return None;
+        }
+    } else if session.dev_binding.is_some() {
         return None;
     }
     Some(session)
+}
+
+/// Bind developer sessions to the current credential pair, secret and exact guild.
+/// Old cookies lacking the binding or issued before a credential rotation fail closed.
+fn developer_session_binding(
+    secret: &str,
+    guild_id: &str,
+    login: &tjarvis_config::DevLogin,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"tjarvis/v3/developer-session/v1");
+    for value in [
+        secret,
+        guild_id,
+        login.username.expose_secret(),
+        login.password.expose_secret(),
+    ] {
+        hasher.update((value.len() as u64).to_be_bytes());
+        hasher.update(value.as_bytes());
+    }
+    hex_lower(&hasher.finalize())
 }
 
 fn admin_return_to(query: &AdminQuery, page: tjarvis_ui::AdminPage) -> String {
@@ -13257,14 +13425,25 @@ fn admin_login_error(
 }
 
 fn sanitize_return_to(value: Option<&str>) -> String {
-    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
-        return "/admin".to_owned();
+    let fallback = "/admin".to_owned();
+    let Some(value) = value.map(str::trim).filter(|s| s.starts_with("/admin")) else {
+        return fallback;
     };
-    if value.starts_with("/admin") && !value.starts_with("//") && !value.contains("://") {
-        value.to_owned()
-    } else {
-        "/admin".to_owned()
+    if value.contains('\\') {
+        return fallback;
     }
+    let Ok(url) = url::Url::parse(&format!("https://admin.invalid{value}")) else {
+        return fallback;
+    };
+    let path = url.path();
+    if (path != "/admin" && !path.starts_with("/admin/"))
+        || matches!(path, "/admin/login" | "/admin/auth")
+        || path.starts_with("/admin/login/")
+        || path.starts_with("/admin/auth/")
+    {
+        return fallback;
+    }
+    url[url::Position::BeforePath..].to_owned()
 }
 
 fn discord_redirect_uri(config: &AppConfig, headers: &HeaderMap) -> String {
@@ -13348,9 +13527,7 @@ where
 {
     let status = response.status();
     if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        let trimmed = body.trim().chars().take(240).collect::<String>();
-        anyhow::bail!("{label} returned HTTP {status}: {trimmed}");
+        anyhow::bail!("{label} returned HTTP {status}");
     }
     response
         .json::<T>()
@@ -13516,7 +13693,7 @@ fn authorize_admin_read(state: &AppState, headers: &HeaderMap) -> Option<axum::r
         );
     }
 
-    if state.config.bind_addr.ip().is_loopback() {
+    if state.config.bind_addr.ip().is_loopback() && !headers.contains_key("x-forwarded-host") {
         None
     } else {
         authorize_write(state, headers)
@@ -13556,7 +13733,7 @@ fn authorize_write(state: &AppState, headers: &HeaderMap) -> Option<axum::respon
         .get("x-tjarvis-admin-secret")
         .and_then(|value| value.to_str().ok());
 
-    if provided == Some(expected) {
+    if provided.is_some_and(|value| constant_time_eq(value.as_bytes(), expected.as_bytes())) {
         None
     } else {
         Some(
@@ -13580,107 +13757,8 @@ fn html_escape(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-#[derive(Debug, Deserialize)]
-struct TranslationMeshRequest {
-    guild_id: String,
-    mesh_name: String,
-    #[serde(rename = "webhook_alias")]
-    _webhook_alias: String,
-    #[serde(rename = "prefer_libre")]
-    _prefer_libre: bool,
-    routes: Vec<MeshRoute>,
-}
-
-#[derive(Debug, Deserialize)]
-struct MeshRoute {
-    #[serde(rename = "channelId")]
-    channel_id: String,
-    #[serde(rename = "twoWay")]
-    _two_way: bool,
-}
-
-async fn update_translation_mesh(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<TranslationMeshRequest>,
-) -> impl IntoResponse {
-    if let Some(response) = authorize_write(&state, &headers) {
-        return response;
-    }
-
-    let actor_user_id = read_admin_session(&state, &headers).map(|s| s.user_id);
-
-    let mut channels = Vec::new();
-    for route in request.routes {
-        if route.channel_id.is_empty() {
-            continue;
-        }
-        channels.push(tjarvis_db::NewTranslationGroupChannel {
-            channel_id: route.channel_id,
-            language: "en".to_string(), // placeholder
-        });
-    }
-
-    if channels.len() < 2 {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "need at least 2 channels"})),
-        )
-            .into_response();
-    }
-
-    match tjarvis_db::create_translation_group(
-        &state.pool,
-        &request.guild_id,
-        &request.mesh_name,
-        &channels,
-        actor_user_id.as_deref(),
-    )
-    .await
-    {
-        Ok(_) => {
-            Json(json!({ "success": true, "message": "Translation mesh updated" })).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": e.to_string()})),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct EventScheduleRequest {
-    guild_id: String,
-    title: String,
-    details: String,
-}
-
-async fn schedule_event(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<EventScheduleRequest>,
-) -> impl IntoResponse {
-    if let Some(response) = authorize_write(&state, &headers) {
-        return response;
-    }
-
-    let actor_user_id = read_admin_session(&state, &headers).map(|s| s.user_id);
-
-    let new_announcement = tjarvis_db::NewScheduledAnnouncement {
-        guild_id: &request.guild_id,
-        channel_id: "000000000000000000", // placeholder
-        content: serde_json::json!({ "title": request.title, "details": request.details }),
-        scheduled_for: chrono::Utc::now() + chrono::Duration::days(1),
-        actor_user_id: actor_user_id.as_deref(),
-    };
-
-    match tjarvis_db::create_scheduled_announcement(&state.pool, new_announcement).await {
-        Ok(_) => Json(json!({ "success": true, "message": "Event scheduled" })).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": e.to_string()})),
-        )
-            .into_response(),
-    }
-}
+#[cfg(test)]
+#[path = "../../../tests/support/postgres.rs"]
+mod postgres;
+#[cfg(test)]
+mod tests;

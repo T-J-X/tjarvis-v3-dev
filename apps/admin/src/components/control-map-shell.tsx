@@ -2,11 +2,10 @@
 
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 
-import { getAdminOverview, getAdminSession } from "@/lib/admin-api";
+import { adminWriteModeQuery, getAdminOverview, getAdminSession } from "@/lib/admin-api";
 import type { AdminOverview } from "@/lib/admin-types";
-import { mockAdminOverview } from "@/lib/mock-admin-data";
 import {
   signedOutAdminSession,
   type AdminSession,
@@ -14,7 +13,7 @@ import {
 import { Footer } from "@/components/shared/footer";
 import { PageRenderBoundary } from "@/components/shared/page-render-boundary";
 import { DesktopSidebar } from "@/components/shell/desktop-sidebar";
-import { useApiHealth } from "@/components/shared/api-health-provider";
+import { ApiHealthProvider } from "@/components/shared/api-health-provider";
 import { MobileAppBar, MobileBottomNav } from "@/components/shell/mobile-nav";
 import { PageHeader } from "@/components/shell/page-header";
 import { AccessSettingsPage } from "@/components/settings/access-settings-page";
@@ -52,26 +51,46 @@ export function ControlMapShell({
   const pathname = usePathname();
   const returnTo = pathname && pathname.startsWith("/admin") ? pathname : "/admin";
   const routeKey = normalizeRoute(route ?? routeFromPath(pathname));
+  const { data: adminSession, isFetching: sessionFetching } = useQuery({
+    queryKey: ["admin-session", initialSession.guild_id, initialSession.user_id],
+    queryFn: getAdminSession,
+    initialData: initialSession,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const guildId = adminSession.authenticated ? adminSession.guild_id?.trim() ?? "" : "";
   const {
-    data,
+    data: overview,
     isFetching,
     isLoading,
     isError,
     error,
     refetch,
   } = useQuery({
-    queryKey: ["admin-overview", mockAdminOverview.guildId],
-    queryFn: () => getAdminOverview(mockAdminOverview.guildId),
+    queryKey: ["admin-overview", guildId],
+    queryFn: () => getAdminOverview(guildId),
+    enabled: Boolean(guildId),
+    refetchInterval: 30_000,
+    networkMode: "always",
   });
-  const health = useApiHealth();
+  const modeOptions = adminWriteModeQuery(guildId);
+  const modeQuery = useQuery({
+    ...modeOptions,
+    enabled: Boolean(guildId && overview),
+    networkMode: "always",
+  });
+  const updatingMode = useIsMutating({ mutationKey: modeOptions.queryKey }) > 0;
+  const mode = modeQuery.data?.ok ? modeQuery.data.payload : null;
+  const data = overview && mode ? { ...overview, writeMode: mode.writeMode } : overview;
 
-  const { data: adminSession = signedOutAdminSession, isFetching: sessionFetching } = useQuery({
-    queryKey: ["admin-session"],
-    queryFn: getAdminSession,
-    initialData: initialSession,
-    staleTime: 30_000,
-    retry: false,
-  });
+  if (!guildId) {
+    return (
+      <div role="alert" className="min-h-dvh flex flex-col items-center justify-center gap-4 px-4">
+        <h1 className="text-lg font-semibold">A signed-in Discord server is required.</h1>
+        <a href={`/admin/login?return_to=${encodeURIComponent(returnTo)}`} className="underline">Sign in again</a>
+      </div>
+    );
+  }
 
   if (isLoading && !data) {
     return (
@@ -102,12 +121,13 @@ export function ControlMapShell({
             >
               Retry
             </button>
-            <a
-              href="/admin"
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
               className="inline-flex items-center rounded-md border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
             >
               Refresh page
-            </a>
+            </button>
           </div>
         </div>
       </div>
@@ -126,10 +146,17 @@ export function ControlMapShell({
   }
 
   const activeModule = findModule(routeKey);
+  const requiresMode = isStudioWorkspaceRoute(routeKey) || routeKey === "publishing";
+  const actionsBlocked = isError || updatingMode || (requiresMode && !mode);
   const pageTitle = pageTitleFor(routeKey, activeModule);
   const pageDescription = pageDescriptionFor(routeKey, activeModule);
 
   return (
+    <ApiHealthProvider key={guildId} value={{
+      status: isError ? "degraded" : "healthy",
+      mode,
+      updatingMode,
+    }}>
     <div className="min-h-dvh bg-background text-foreground">
       <MobileAppBar overview={data} session={adminSession} returnTo={returnTo} isSessionFetching={sessionFetching} />
       <div className={styles.shell}>
@@ -142,13 +169,27 @@ export function ControlMapShell({
         />
         <main className={styles.main}>
           <PageHeader
-            overview={data}
+            session={adminSession}
             title={pageTitle}
             description={pageDescription}
-            isFetching={isFetching || health.status === "unknown"}
+            isFetching={isFetching || modeQuery.isFetching}
           />
+          {isError || (requiresMode && !mode) ? (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm" role="alert">
+              <p>{isError
+                ? "The server overview could not be refreshed. Cached data is read-only."
+                : modeQuery.isFetching
+                  ? "Checking publishing mode…"
+                  : modeQuery.data?.error ?? "Publishing mode is unavailable. Changes are disabled."}</p>
+              <button type="button" className="underline" disabled={isFetching || modeQuery.isFetching}
+                onClick={() => void Promise.all([refetch(), modeQuery.refetch()])}>
+                Retry
+              </button>
+            </div>
+          ) : null}
           <motion.div
             className={styles.content}
+            inert={actionsBlocked}
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: "easeOut" }}
@@ -162,6 +203,7 @@ export function ControlMapShell({
       </div>
       <MobileBottomNav activeRoute={routeKey} />
     </div>
+    </ApiHealthProvider>
   );
 }
 
@@ -179,7 +221,7 @@ function renderPage(
     return <GuidePage overview={overview} />;
   }
   if (routeKey === "publishing") {
-    return <PublishingPage overview={overview} />;
+    return <PublishingPage overview={overview} session={adminSession} />;
   }
   if (routeKey === "logs") {
     return <LogsPage overview={overview} />;

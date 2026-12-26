@@ -356,7 +356,10 @@
 }
 
 .saveAlert {
+  width: auto;
+  min-width: 0;
   margin: 0 24px 20px;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1260px) {

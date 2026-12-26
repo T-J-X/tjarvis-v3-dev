@@ -1,54 +1,72 @@
-import * as React from "react";
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { ActivityIcon, BlocksIcon, ListIcon, RefreshCwIcon } from "lucide-react";
+
 import type { AdminOverview } from "@/lib/admin-types";
-import { ActivityIcon, UsersIcon, MessageSquareIcon, ArrowUpRightIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { activityLimit, auditActivityQuery, summarizeActivity } from "./audit-activity";
 import styles from "./overview-page.module.css";
 
-export function AnalyticsPage({}: { overview: AdminOverview }) {
-  // Hardcoded for now until Rust metrics endpoint is available
+export function AnalyticsPage({ overview }: { overview: AdminOverview }) {
+  const activity = useQuery(auditActivityQuery(overview.guildId));
+  const summary = activity.isSuccess ? summarizeActivity(activity.data) : null;
   const stats = [
-    { label: "Active Members", value: "2,405", trend: "+12% this week", icon: UsersIcon },
-    { label: "Messages Handled", value: "84.2K", trend: "+5% this week", icon: MessageSquareIcon },
-    { label: "Automated Responses", value: "1,203", trend: "+2% this week", icon: ActivityIcon },
+    { label: "Audit entries", value: summary?.total, icon: ActivityIcon },
+    { label: "Distinct actions", value: summary?.actions, icon: ListIcon },
+    { label: "Modules with activity", value: summary?.modules, icon: BlocksIcon },
   ];
 
   return (
     <div className={styles.workspace}>
-      <section className={styles.hero}>
+      <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2>Analytics & Metrics</h2>
-          <p>
-            Real metrics pulled from TJARVIS Rust telemetry.
-          </p>
+          <h2 className="text-lg font-semibold">Audit analytics</h2>
+          <p className="text-sm text-muted-foreground">Counts from the latest {activityLimit} audit entries for this server.</p>
         </div>
+        <Button type="button" variant="outline" disabled={activity.isFetching} onClick={() => activity.refetch()}>
+          <RefreshCwIcon /> {activity.isError ? "Retry" : "Refresh"}
+        </Button>
       </section>
 
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {stats.map((stat, i) => (
-          <Card key={i} className="bg-card border-border shadow-sm">
+      <section aria-label="Activity totals" aria-busy={activity.isFetching} className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {stats.map((stat) => (
+          <Card key={stat.label} className="border-border bg-card shadow-sm">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">{stat.label}</CardTitle>
-              <stat.icon className="size-4 text-muted-foreground opacity-50" />
+              <stat.icon aria-hidden className="size-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold font-heading">{stat.value}</div>
-              <p className="text-xs text-teal-400 mt-1 flex items-center gap-1">
-                <ArrowUpRightIcon className="size-3" />
-                {stat.trend}
-              </p>
+              <div className="font-heading text-3xl font-bold tabular-nums">{stat.value ?? "—"}</div>
             </CardContent>
           </Card>
         ))}
       </section>
 
-      <section className="mt-8 rounded-xl border border-border bg-card p-8 flex items-center justify-center min-h-[300px]">
-        <div className="text-center">
-          <ActivityIcon className="size-8 mx-auto text-muted-foreground/30 mb-3" />
-          <h3 className="text-lg font-medium text-muted-foreground">Detailed Telemetry</h3>
-          <p className="text-sm text-muted-foreground/60 max-w-sm mt-1">
-            Deeper time-series graphs will populate here once enough data is collected by the Rust telemetry service.
+      <section className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
+        <h3 className="mb-4 text-base font-medium">Audit entries by module</h3>
+        {activity.isError ? (
+          <p role="alert">{activity.error.message}</p>
+        ) : summary?.total ? (
+          <ul className="grid gap-4 text-sm">
+            {summary.breakdown.map(([name, count]) => (
+              <li key={name ?? ""}>
+                <div className="mb-1 flex justify-between gap-3">
+                  <span className="wrap-anywhere">{name ?? "Unassigned"}</span>
+                  <span className="font-medium tabular-nums">{count}</span>
+                </div>
+                <div aria-hidden className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-primary" style={{ width: `${(count / summary.total) * 100}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">
+            {activity.isPending ? "Loading audit entries…" : "No audit entries for this server yet."}
           </p>
-        </div>
+        )}
       </section>
     </div>
   );

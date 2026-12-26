@@ -589,6 +589,7 @@ pub fn render_admin_page(model: AdminUiModel) -> String {
         String::new()
     };
     let admin_mode = model.status.admin_mode.clone();
+    let write_mode = model.status.write_mode.clone();
     let guild_id = model.guild_id.clone();
     let overview_href = format!("/admin?guild_id={}", escape_html(&model.guild_id));
     let account_menu = render_account_menu(&model.guild_id, &auth_action);
@@ -606,7 +607,7 @@ pub fn render_admin_page(model: AdminUiModel) -> String {
                 <style>{ADMIN_CSS}</style>
                 <script>{ADMIN_JS}</script>
             </head>
-            <body data-tj-auth-mode=admin_mode data-tj-guild-id=guild_id>
+            <body data-tj-auth-mode=admin_mode data-tj-guild-id=guild_id data-tj-write-mode=write_mode>
                 <div inner_html=mobile_appbar.clone()></div>
                 <div inner_html=mobile_drawer.clone()></div>
                 <div class="shell">
@@ -7298,10 +7299,20 @@ fn format_age(age_seconds: Option<i64>) -> String {
 fn compact_json(value: &Value) -> String {
     let mut rendered = value.to_string();
     if rendered.len() > 160 {
-        rendered.truncate(157);
+        rendered.truncate(rendered.floor_char_boundary(157));
         rendered.push_str("...");
     }
     rendered
+}
+
+#[test]
+fn compact_audit_metadata_ends_on_a_character_boundary() {
+    let value = Value::String(format!("{}🧭é🧭", "x".repeat(155)));
+    let summary = compact_json(&value);
+    assert!(summary.ends_with("...") && summary.len() <= 160);
+    assert!(value
+        .to_string()
+        .starts_with(summary.trim_end_matches("...")));
 }
 
 fn escape_html(value: &str) -> String {
@@ -7336,6 +7347,9 @@ const ADMIN_JS: &str = r#"
 document.addEventListener("DOMContentLoaded", () => {
   const result = document.getElementById("tj-api-result");
   const secretInput = document.getElementById("tj-admin-secret");
+  // Preserve the mode the operator saw, even if another tab later selects Live.
+  // The API still verifies all publishing restrictions for each request.
+  const dryRun = document.body.dataset.tjWriteMode !== "live";
 
   function setResult(message, variant = "info") {
     if (result) {
@@ -8550,6 +8564,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const payload = await api("/api/webhooks", {
           method: "POST",
           body: {
+            dry_run: dryRun,
             guild_id: form.dataset.guildId,
             channel_id: form.elements.channel_id.value,
             name: requiredValue(form, "name", "Webhook name")
@@ -9089,6 +9104,7 @@ document.addEventListener("DOMContentLoaded", () => {
         await api("/api/events/sources", {
           method: "POST",
           body: {
+            dry_run: dryRun,
             guild_id: form.dataset.guildId,
             source_kind: form.elements.source_kind.value,
             name: form.elements.name.value.trim(),
@@ -9120,6 +9136,7 @@ document.addEventListener("DOMContentLoaded", () => {
         await api("/api/scheduled-announcements", {
           method: "POST",
           body: {
+            dry_run: dryRun,
             guild_id: form.dataset.guildId,
             channel_id: form.elements.channel_id.value,
             scheduled_for: localDateTimeToIso(form.elements.scheduled_for.value),
@@ -9305,7 +9322,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (action === "check-webhook") {
         const payload = await api(`/api/webhooks/${button.dataset.id}/check`, {
           method: "POST",
-          body: {}
+          body: { dry_run: dryRun }
         });
         const latency = payload.latency_ms === null || payload.latency_ms === undefined ? "" : ` in ${payload.latency_ms}ms`;
         setResult(`Webhook check ${recordStatusLabel(payload.status)}${latency}.`, payload.dry_run ? "warning" : "success");
@@ -9320,7 +9337,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const payload = await api(`/api/webhooks/${button.dataset.id}/send`, {
           method: "POST",
-          body: { content }
+          body: { content, dry_run: dryRun }
         });
         setResult(`Webhook send ${recordStatusLabel(payload.status)}: ${payload.delivery_id}.`, payload.dry_run || payload.broad_ping_detected ? "warning" : "success");
         return;
@@ -9386,6 +9403,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const alias = optionalValue(row.querySelector('[name="alias"]').value);
         const avatar = optionalValue(row.querySelector('[name="avatar_url"]').value);
         const body = {
+          dry_run: dryRun,
           channel_id: row.querySelector('[name="channel_id"]').value
         };
         if (alias) {
@@ -9405,6 +9423,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const alias = optionalValue(row.querySelector('[name="alias"]').value);
         const avatar = optionalValue(row.querySelector('[name="avatar_url"]').value);
         const body = {
+          dry_run: dryRun,
           channel_id: row.querySelector('[name="channel_id"]').value,
           remind_at: localDateTimeToIso(row.querySelector('[name="remind_at"]').value)
         };
@@ -9460,7 +9479,7 @@ document.addEventListener("DOMContentLoaded", () => {
         setResult("Queueing role panel publish...");
         const payload = await api(`/api/roles/panels/${button.dataset.id}/publish`, {
           method: "POST",
-          body: {}
+          body: { dry_run: dryRun }
         });
         await loadModuleLivePanels();
         setResult(`Role panel publish queued: ${payload.delivery_id}.`, payload.dry_run ? "warning" : "success");

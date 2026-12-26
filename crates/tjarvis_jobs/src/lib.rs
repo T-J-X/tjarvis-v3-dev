@@ -7,15 +7,8 @@ use chrono_tz::Tz;
 use secrecy::ExposeSecret;
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::{
-    fs::{self, File},
-    io,
-    path::{Path, PathBuf},
-    process::{Command as ProcessCommand, Stdio},
-    time::Duration,
-};
+use std::time::Duration;
 use tjarvis_config::AppConfig;
-use tjarvis_core::WriteMode;
 use url::Url;
 use uuid::Uuid;
 
@@ -30,20 +23,6 @@ const PERMISSION_BAN_MEMBERS: u64 = 1 << 2;
 const PERMISSION_ADMINISTRATOR: u64 = 1 << 3;
 const PERMISSION_MANAGE_ROLES: u64 = 1 << 28;
 const PERMISSION_MODERATE_MEMBERS: u64 = 1 << 40;
-
-#[derive(Debug, Clone)]
-struct BackupOutcome {
-    path: PathBuf,
-    size_bytes: u64,
-    dump_method: &'static str,
-    verify_method: &'static str,
-}
-
-enum ToolResult {
-    Succeeded,
-    Missing,
-    Failed(String),
-}
 
 struct PollsLifecycleReceipt<'a> {
     guild_id: &'a str,
@@ -127,9 +106,15 @@ async fn execute_job(
     match job.job_kind.as_str() {
         BACKUP_CREATE_JOB => {
             let config = config.clone();
-            let outcome = tokio::task::spawn_blocking(move || create_backup(&config))
-                .await
-                .context("backup job panicked")??;
+            let outcome = tokio::task::spawn_blocking(move || {
+                tjarvis_db::backups::create(
+                    &config.backup_dir,
+                    config.database_url.expose_secret(),
+                    &config.env,
+                )
+            })
+            .await
+            .context("backup job panicked")??;
             Ok(json!({
                 "path": outcome.path.display().to_string(),
                 "size_bytes": outcome.size_bytes,
@@ -137,7 +122,15 @@ async fn execute_job(
                 "verify_method": outcome.verify_method,
             }))
         }
-        tjarvis_db::WEBHOOK_DELIVERY_JOB_KIND => process_webhook_delivery(config, pool, job).await,
+        tjarvis_db::WEBHOOK_DELIVERY_JOB_KIND => {
+            process_webhook_delivery(
+                config,
+                pool,
+                job,
+                tjarvis_webhooks::DiscordWebhookClient::new,
+            )
+            .await
+        }
         tjarvis_db::EVENT_SOURCE_INGEST_JOB_KIND => process_event_source_ingest(pool, job).await,
         tjarvis_db::EVENT_REMINDER_DISPATCH_JOB_KIND => {
             process_event_reminder(config, pool, job).await
@@ -343,9 +336,7 @@ async fn record_polls_lifecycle_delivery(
         tjarvis_db::get_active_webhook_for_channel(pool, receipt.guild_id, receipt.channel_id)
             .await?;
     let requested_write_mode = requested_write_mode(pool, receipt.guild_id).await?;
-    let live_allowed =
-        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let mut blockers = live_webhook_blockers(config, live_allowed);
+    let mut blockers = webhook_write_blockers(config, requested_write_mode.as_deref());
     if active_webhook.is_none() {
         blockers.push("no active webhook configured for channel".to_owned());
     }
@@ -451,23 +442,46 @@ async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<St
     )
 }
 
-fn effective_write_mode(config: &AppConfig, requested: Option<&str>) -> WriteMode {
-    requested
-        .and_then(|value| value.parse::<WriteMode>().ok())
-        .unwrap_or(config.write_mode)
+fn webhook_write_blockers(config: &AppConfig, requested: Option<&str>) -> Vec<String> {
+    let live_allowed = config.write_mode.for_guild(requested).allows_live_writes();
+    tjarvis_doctor::guild_webhook_blockers(config, live_allowed)
 }
 
-fn live_webhook_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
-    let mut blockers = tjarvis_doctor::live_webhook_blockers(config);
-    if live_allowed {
-        blockers.retain(|blocker| blocker != "TJARVIS write mode is Test mode");
-    } else if !blockers
-        .iter()
-        .any(|blocker| blocker == "guild runtime write mode is Test mode")
-    {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
+async fn guild_write_blocker(
+    config: &AppConfig,
+    pool: &PgPool,
+    guild_id: &str,
+    module_key: &str,
+) -> Result<Option<String>> {
+    let live_allowed = config.write_mode.allows_live_writes()
+        && config
+            .write_mode
+            .for_guild(requested_write_mode(pool, guild_id).await?.as_deref())
+            .allows_live_writes();
+    if let Some(blocker) = tjarvis_doctor::write_mode_blocker(config, live_allowed) {
+        return Ok(Some(blocker.to_owned()));
     }
-    blockers
+    module_blocker(pool, Some(guild_id), module_key).await
+}
+
+async fn module_blocker(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    module_key: &str,
+) -> Result<Option<String>> {
+    let Some(guild_id) = guild_id else {
+        return Ok(Some("receipt has no guild_id".to_owned()));
+    };
+    // Existing scheduled receipts use their own provenance key, while the
+    // admin's enable/disable policy belongs to the Events module.
+    let module_key = match module_key {
+        "scheduled_announcements" => tjarvis_events::MODULE_KEY,
+        key => key,
+    };
+    if !tjarvis_db::guild_allows_module(pool, guild_id, module_key).await? {
+        return Ok(Some(format!("guild or {module_key} module is disabled")));
+    }
+    Ok(None)
 }
 
 fn poll_results_payload(
@@ -560,6 +574,37 @@ fn plural<'a>(count: i64, singular: &'a str, plural: &'a str) -> &'a str {
     }
 }
 
+// Role and reaction PUT/DELETE jobs own their receipts. Only the original
+// job may resume a failed operation, including an explicit retry after exhaustion.
+fn mutation_job_is_current(
+    status: &str,
+    owner: Option<Uuid>,
+    job: &tjarvis_db::ClaimedJob,
+) -> bool {
+    owner == Some(job.id)
+        && (matches!(status, "queued" | "dry_run_queued")
+            || (job.attempts > 1 && matches!(status, "retrying" | "failed")))
+}
+
+fn mutation_failure_status(
+    job: &tjarvis_db::ClaimedJob,
+    http_status: Option<reqwest::StatusCode>,
+) -> &'static str {
+    if http_status.is_some_and(|status| {
+        status.is_client_error()
+            && !matches!(
+                status,
+                reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
+            )
+    }) {
+        "blocked"
+    } else if job.attempts < job.max_attempts {
+        "retrying"
+    } else {
+        "failed"
+    }
+}
+
 async fn process_translation_reaction_mirror(
     config: &AppConfig,
     pool: &PgPool,
@@ -569,11 +614,11 @@ async fn process_translation_reaction_mirror(
     let Some(mirror) = tjarvis_db::get_translation_reaction_mirror(pool, mirror_id).await? else {
         bail!("translation reaction mirror {mirror_id} no longer exists");
     };
-    if !matches!(mirror.status.as_str(), "queued" | "dry_run_queued") {
+    if !mutation_job_is_current(&mirror.status, mirror.job_id, job) {
         return Ok(json!({
             "reaction_mirror_id": mirror.id,
             "status": "skipped",
-            "reason": format!("status is {}", mirror.status),
+            "reason": "receipt is terminal or belongs to another job",
         }));
     }
 
@@ -581,9 +626,10 @@ async fn process_translation_reaction_mirror(
         Some(guild_id) => requested_write_mode(pool, guild_id).await?,
         None => None,
     };
-    let live_allowed =
-        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_reaction_mirror_blockers(config, live_allowed);
+    let mut blockers = live_reaction_mirror_blockers(config, requested_write_mode.as_deref());
+    if !mirror.dry_run && blockers.is_empty() {
+        blockers.extend(module_blocker(pool, mirror.guild_id.as_deref(), "translation").await?);
+    }
     if mirror.dry_run || !blockers.is_empty() {
         tjarvis_db::update_translation_reaction_mirror_status(
             pool,
@@ -630,16 +676,12 @@ async fn process_translation_reaction_mirror(
         reqwest::header::AUTHORIZATION,
         format!("Bot {}", token.expose_secret()),
     );
-    let response = request
-        .send()
-        .await
-        .context("Discord reaction mirror request failed")?;
-    let status = response.status();
-    let response_text = response.text().await.unwrap_or_default();
-
-    if status.is_success()
-        || (mirror.action == "remove" && status == reqwest::StatusCode::NOT_FOUND)
-    {
+    let response = request.send().await;
+    let http_status = response.as_ref().ok().map(reqwest::Response::status);
+    if let Some(status) = http_status.filter(|status| {
+        status.is_success()
+            || (mirror.action == "remove" && *status == reqwest::StatusCode::NOT_FOUND)
+    }) {
         tjarvis_db::update_translation_reaction_mirror_status(
             pool,
             mirror.id,
@@ -663,42 +705,39 @@ async fn process_translation_reaction_mirror(
             "status": "sent",
             "http_status": status.as_u16(),
         }))
-    } else if status.is_client_error() {
-        let error = format!("Discord reaction mirror returned HTTP {status}: {response_text}");
+    } else {
+        let error = match response {
+            Ok(response) => format!(
+                "Discord reaction mirror returned HTTP {}",
+                response.status()
+            ),
+            Err(error) => format!(
+                "Discord reaction mirror request failed: {}",
+                error.without_url()
+            ),
+        };
+        let status = mutation_failure_status(job, http_status);
         tjarvis_db::update_translation_reaction_mirror_status(
             pool,
             mirror.id,
-            "blocked",
+            status,
             false,
             json!({
                 "job_id": job.id,
                 "processed_at": Utc::now(),
-                "http_status": status.as_u16(),
+                "http_status": http_status.map(|status| status.as_u16()),
             }),
             Some(error.as_str()),
         )
         .await?;
+        if status != "blocked" {
+            bail!(error)
+        }
         Ok(json!({
             "reaction_mirror_id": mirror.id,
             "status": "blocked",
             "error": error,
         }))
-    } else {
-        let error = format!("Discord reaction mirror returned HTTP {status}: {response_text}");
-        tjarvis_db::update_translation_reaction_mirror_status(
-            pool,
-            mirror.id,
-            "failed",
-            false,
-            json!({
-                "job_id": job.id,
-                "processed_at": Utc::now(),
-                "http_status": status.as_u16(),
-            }),
-            Some(error.as_str()),
-        )
-        .await?;
-        bail!(error)
     }
 }
 
@@ -711,6 +750,11 @@ async fn process_event_series_materialize(
         bail!("event series {series_id} no longer exists");
     };
 
+    if series.job_id != Some(job.id) {
+        return Ok(
+            json!({"series_id": series.id, "status": "skipped", "reason": "superseded series job"}),
+        );
+    }
     if !series.enabled {
         return Ok(json!({
             "series_id": series.id,
@@ -728,88 +772,52 @@ async fn process_event_series_materialize(
     let materialized_until = now + ChronoDuration::days(EVENT_SERIES_HORIZON_DAYS);
     let next_run_at = now + ChronoDuration::days(EVENT_SERIES_TOP_UP_DAYS);
     let occurrences = event_series_occurrences(&series, now, materialized_until)?;
-    let mut main_count = 0usize;
-    let mut reminder_count = 0usize;
-
-    for (occurrence_date, send_at) in occurrences {
+    let mut planned = Vec::new();
+    for (date, send_at) in occurrences {
         if send_at < now {
             continue;
         }
-
-        if let Some(occurrence) = tjarvis_db::reserve_event_series_occurrence(
-            pool,
-            series.id,
-            occurrence_date,
+        planned.push(tjarvis_db::PlannedOccurrence {
+            date,
             send_at,
-            "main",
-            -1,
-        )
-        .await?
-        {
-            let (announcement, _) = tjarvis_db::create_scheduled_announcement(
-                pool,
-                tjarvis_db::NewScheduledAnnouncement {
-                    guild_id: &series.guild_id,
-                    channel_id: &series.channel_id,
-                    content: series.content.clone(),
-                    scheduled_for: send_at,
-                    actor_user_id,
-                },
-            )
-            .await?;
-            tjarvis_db::link_event_series_occurrence(pool, occurrence.id, announcement.id).await?;
-            main_count += 1;
-        }
-
+            reminder_offset: None,
+            content: series.content.clone(),
+        });
         for offset in normalized_reminder_offsets(&series.reminder_offsets_minutes) {
             let reminder_at = send_at - ChronoDuration::minutes(i64::from(offset));
-            if reminder_at < now {
-                continue;
-            }
-            if let Some(occurrence) = tjarvis_db::reserve_event_series_occurrence(
-                pool,
-                series.id,
-                occurrence_date,
-                reminder_at,
-                "reminder",
-                offset,
-            )
-            .await?
-            {
-                let content = reminder_content(&series.content, offset)?;
-                let (announcement, _) = tjarvis_db::create_scheduled_announcement(
-                    pool,
-                    tjarvis_db::NewScheduledAnnouncement {
-                        guild_id: &series.guild_id,
-                        channel_id: &series.channel_id,
-                        content,
-                        scheduled_for: reminder_at,
-                        actor_user_id,
-                    },
-                )
-                .await?;
-                tjarvis_db::link_event_series_occurrence(pool, occurrence.id, announcement.id)
-                    .await?;
-                reminder_count += 1;
+            if reminder_at >= now {
+                planned.push(tjarvis_db::PlannedOccurrence {
+                    date,
+                    send_at: reminder_at,
+                    reminder_offset: Some(offset),
+                    content: reminder_content(&series.content, offset)?,
+                });
             }
         }
     }
-
-    let (_, next_job) = tjarvis_db::update_event_series_materialized_until(
+    let Some(result) = tjarvis_db::materialize_event_series(
         pool,
         series.id,
+        job.id,
+        actor_user_id,
+        planned,
         materialized_until,
         next_run_at,
     )
-    .await?;
+    .await?
+    else {
+        return Ok(
+            json!({"series_id": series.id, "status": "skipped", "reason": "paused or superseded series"}),
+        );
+    };
 
     Ok(json!({
         "series_id": series.id,
         "status": "materialized",
-        "main_posts_created": main_count,
-        "reminders_created": reminder_count,
+        "main_posts_created": result.main_count,
+        "reminders_created": result.reminder_count,
         "materialized_until": materialized_until,
-        "next_materialization_job_id": next_job.id,
+        "next_materialization_job_id": result.next_job_id,
         "next_materialization_run_at": next_run_at,
     }))
 }
@@ -952,6 +960,14 @@ fn reminder_offset_label(offset_minutes: i32) -> String {
     }
 }
 
+// A one-off queued in Test mode must stay a test even when both switches
+// are armed later. Older jobs carry no field and retain dispatch-time policy.
+fn scheduled_as_test(payload: &Value) -> bool {
+    payload
+        .get("dry_run")
+        .is_some_and(|flag| flag.as_bool() != Some(false))
+}
+
 async fn process_scheduled_announcement(
     config: &AppConfig,
     pool: &PgPool,
@@ -994,10 +1010,9 @@ async fn process_scheduled_announcement(
     };
     let webhook_id = configured_webhook_id.or(channel_webhook_id);
     let requested_write_mode = requested_write_mode(pool, &announcement.guild_id).await?;
-    let live_allowed =
-        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_webhook_blockers(config, live_allowed);
-    let dry_run = !blockers.is_empty() || webhook_id.is_none();
+    let blockers = webhook_write_blockers(config, requested_write_mode.as_deref());
+    let queued_as_test = scheduled_as_test(&job.payload);
+    let dry_run = queued_as_test || !blockers.is_empty() || webhook_id.is_none();
     let actor_user_id = job
         .payload
         .get("actor_user_id")
@@ -1008,6 +1023,7 @@ async fn process_scheduled_announcement(
         "scheduled_announcement_id": announcement.id,
         "scheduled_for": announcement.scheduled_for,
         "source_job_id": job.id,
+        "queued_as_test": queued_as_test,
         "configured_webhook_id": configured_webhook_id,
         "resolved_webhook_id": webhook_id,
         "requested_write_mode": requested_write_mode,
@@ -1022,6 +1038,7 @@ async fn process_scheduled_announcement(
     match tjarvis_db::dispatch_scheduled_announcement_delivery(
         pool,
         announcement.id,
+        job.id,
         webhook_id,
         dry_run,
         request_metadata,
@@ -1122,10 +1139,9 @@ async fn process_event_reminder(
     };
     let webhook_id = configured_webhook_id.or(channel_webhook_id);
     let requested_write_mode = requested_write_mode(pool, &reminder.guild_id).await?;
-    let live_allowed =
-        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_webhook_blockers(config, live_allowed);
-    let dry_run = !blockers.is_empty() || webhook_id.is_none();
+    let blockers = webhook_write_blockers(config, requested_write_mode.as_deref());
+    let queued_as_test = scheduled_as_test(&job.payload);
+    let dry_run = queued_as_test || !blockers.is_empty() || webhook_id.is_none();
     let actor_user_id = job
         .payload
         .get("actor_user_id")
@@ -1138,6 +1154,7 @@ async fn process_event_reminder(
         "event_instance_id": reminder.event_instance_id,
         "remind_at": reminder.remind_at,
         "source_job_id": job.id,
+        "queued_as_test": queued_as_test,
         "configured_webhook_id": configured_webhook_id,
         "resolved_webhook_id": webhook_id,
         "requested_write_mode": requested_write_mode,
@@ -1152,6 +1169,7 @@ async fn process_event_reminder(
     match tjarvis_db::dispatch_event_reminder_delivery(
         pool,
         reminder.id,
+        job.id,
         webhook_id,
         dry_run,
         request_metadata,
@@ -1221,18 +1239,19 @@ async fn process_autorole_assignment(
         bail!("autorole assignment {assignment_id} no longer exists");
     };
 
-    if !matches!(
-        assignment.status.as_str(),
-        "queued" | "dry_run_queued" | "retrying"
-    ) {
+    if !mutation_job_is_current(&assignment.status, assignment.job_id, job) {
         return Ok(json!({
             "autorole_assignment_id": assignment.id,
             "status": "skipped",
-            "reason": format!("status is {}", assignment.status),
+            "reason": "receipt is terminal or belongs to another job",
         }));
     }
 
-    let blockers = live_autorole_blockers(config, pool, &assignment).await?;
+    let blockers = if assignment.dry_run {
+        Vec::new()
+    } else {
+        live_autorole_blockers(config, pool, &assignment).await?
+    };
     if assignment.dry_run || !blockers.is_empty() {
         let status = if assignment.dry_run {
             "dry_run"
@@ -1297,10 +1316,16 @@ async fn process_autorole_assignment(
         }
         Err(error) => {
             let error_string = error.to_string();
+            let status = mutation_failure_status(
+                job,
+                error
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status),
+            );
             tjarvis_db::update_autorole_assignment_status(
                 pool,
                 assignment.id,
-                "failed",
+                status,
                 false,
                 json!({
                     "job_id": job.id,
@@ -1310,6 +1335,9 @@ async fn process_autorole_assignment(
                 Some(error_string.as_str()),
             )
             .await?;
+            if status == "blocked" {
+                return Ok(json!({"autorole_assignment_id": assignment.id, "status": status}));
+            }
             bail!(error_string)
         }
     }
@@ -1335,14 +1363,11 @@ async fn process_reaction_role_assignment(
         bail!("reaction role assignment {assignment_id} no longer exists");
     };
 
-    if !matches!(
-        assignment.status.as_str(),
-        "queued" | "dry_run_queued" | "retrying"
-    ) {
+    if !mutation_job_is_current(&assignment.status, assignment.job_id, job) {
         return Ok(json!({
             "reaction_role_assignment_id": assignment.id,
             "status": "skipped",
-            "reason": format!("status is {}", assignment.status),
+            "reason": "receipt is terminal or belongs to another job",
         }));
     }
 
@@ -1363,14 +1388,18 @@ async fn process_reaction_role_assignment(
         bail!("reaction role assignment action must be add or remove");
     }
 
-    let blockers = live_role_assignment_blockers(
-        config,
-        pool,
-        &assignment.guild_id,
-        &assignment.role_id,
-        "reaction role",
-    )
-    .await?;
+    let blockers = if assignment.dry_run {
+        Vec::new()
+    } else {
+        live_role_assignment_blockers(
+            config,
+            pool,
+            &assignment.guild_id,
+            &assignment.role_id,
+            "roles",
+        )
+        .await?
+    };
     if assignment.dry_run || !blockers.is_empty() {
         let status = if assignment.dry_run {
             "dry_run"
@@ -1455,10 +1484,16 @@ async fn process_reaction_role_assignment(
         }
         Err(error) => {
             let error_string = error.to_string();
+            let status = mutation_failure_status(
+                job,
+                error
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status),
+            );
             tjarvis_db::update_reaction_role_assignment_status(
                 pool,
                 assignment.id,
-                "failed",
+                status,
                 false,
                 json!({
                     "job_id": job.id,
@@ -1468,6 +1503,9 @@ async fn process_reaction_role_assignment(
                 Some(error_string.as_str()),
             )
             .await?;
+            if status == "blocked" {
+                return Ok(json!({"reaction_role_assignment_id": assignment.id, "status": status}));
+            }
             bail!(error_string)
         }
     }
@@ -1835,16 +1873,16 @@ async fn live_moderation_action_blockers(
         blockers.push("moderation action has no guild_id".to_owned());
         return Ok(blockers);
     };
-    if effective_write_mode(
-        config,
-        requested_write_mode(pool, guild_id).await?.as_deref(),
-    ) != WriteMode::Live
+    if let Some(blocker) =
+        guild_write_blocker(config, pool, guild_id, tjarvis_moderation::MODULE_KEY).await?
     {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
+        blockers.push(blocker);
+        return Ok(blockers);
     }
 
     if action.target_user_id.as_deref().is_none() {
         blockers.push("moderation action has no target_user_id".to_owned());
+        return Ok(blockers);
     }
 
     match action.action_kind.as_str() {
@@ -1852,6 +1890,7 @@ async fn live_moderation_action_blockers(
         "timeout" => {
             if let Err(error) = moderation_timeout_duration(action) {
                 blockers.push(error.to_string());
+                return Ok(blockers);
             }
             blockers.extend(
                 live_moderation_member_blockers(
@@ -1879,6 +1918,7 @@ async fn live_moderation_action_blockers(
         "ban" => {
             if let Err(error) = moderation_ban_delete_message_seconds(action) {
                 blockers.push(error.to_string());
+                return Ok(blockers);
             }
             blockers.extend(
                 live_moderation_member_blockers(
@@ -1945,10 +1985,10 @@ async fn live_moderation_member_blockers(
         .guild_roles(guild_id)
         .await
         .context("failed to fetch guild roles for moderation preflight")?;
-    blockers.extend(moderation_member_preflight_blockers(
+    blockers.extend(moderation_preflight_blockers(
         guild_id,
         &bot_role_ids,
-        &target_role_ids,
+        Some(&target_role_ids),
         &guild_roles,
         required_permission,
         required_permission_name,
@@ -1979,10 +2019,10 @@ async fn live_moderation_guild_permission_blockers(
         .guild_roles(guild_id)
         .await
         .context("failed to fetch guild roles for moderation preflight")?;
-    blockers.extend(moderation_member_preflight_blockers(
+    blockers.extend(moderation_preflight_blockers(
         guild_id,
         &bot_role_ids,
-        &[],
+        None,
         &guild_roles,
         required_permission,
         required_permission_name,
@@ -1994,14 +2034,25 @@ async fn live_moderation_guild_permission_blockers(
 fn moderation_timeout_duration(
     action: &tjarvis_db::ModerationActionExecutionRecord,
 ) -> Result<ChronoDuration> {
-    let metadata = action.result.get("metadata").unwrap_or(&Value::Null);
-    let seconds = json_i64_field(
+    timeout_duration_seconds(&action.result["metadata"]).map(ChronoDuration::seconds)
+}
+
+fn timeout_duration_seconds(metadata: &Value) -> Result<i64> {
+    let seconds = duration_seconds(
         metadata,
-        &["duration_seconds", "timeout_seconds", "seconds"],
-    )
-    .or_else(|| json_i64_field(metadata, &["duration_minutes", "minutes"]).map(|value| value * 60))
-    .or_else(|| json_i64_field(metadata, &["duration_hours", "hours"]).map(|value| value * 3600))
-    .context("timeout moderation action requires metadata.duration_seconds")?;
+        &[
+            ("duration_seconds", 1),
+            ("timeout_seconds", 1),
+            ("seconds", 1),
+            ("duration_minutes", 60),
+            ("timeout_minutes", 60),
+            ("minutes", 60),
+            ("duration_hours", 3600),
+            ("timeout_hours", 3600),
+            ("hours", 3600),
+        ],
+    )?
+    .context("timeout action requires metadata.duration_seconds")?;
     if seconds <= 0 {
         bail!("timeout duration must be greater than zero seconds");
     }
@@ -2009,32 +2060,25 @@ fn moderation_timeout_duration(
     if seconds > max_seconds {
         bail!("timeout duration cannot exceed 28 days");
     }
-    Ok(ChronoDuration::seconds(seconds))
+    Ok(seconds)
 }
 
 fn moderation_ban_delete_message_seconds(
     action: &tjarvis_db::ModerationActionExecutionRecord,
 ) -> Result<Option<u32>> {
-    let metadata = action.result.get("metadata").unwrap_or(&Value::Null);
-    let seconds = json_i64_field(
-        metadata,
-        &["delete_message_seconds", "message_delete_seconds"],
-    )
-    .or_else(|| {
-        json_i64_field(
-            metadata,
-            &["delete_message_minutes", "message_delete_minutes"],
-        )
-        .map(|value| value * 60)
-    })
-    .or_else(|| {
-        json_i64_field(metadata, &["delete_message_hours", "message_delete_hours"])
-            .map(|value| value * 3600)
-    })
-    .or_else(|| {
-        json_i64_field(metadata, &["delete_message_days", "message_delete_days"])
-            .map(|value| value * 24 * 60 * 60)
-    });
+    let seconds = duration_seconds(
+        &action.result["metadata"],
+        &[
+            ("delete_message_seconds", 1),
+            ("message_delete_seconds", 1),
+            ("delete_message_minutes", 60),
+            ("message_delete_minutes", 60),
+            ("delete_message_hours", 3600),
+            ("message_delete_hours", 3600),
+            ("delete_message_days", 86_400),
+            ("message_delete_days", 86_400),
+        ],
+    )?;
     let Some(seconds) = seconds else {
         return Ok(None);
     };
@@ -2048,15 +2092,17 @@ fn moderation_ban_delete_message_seconds(
     Ok(Some(seconds as u32))
 }
 
-fn json_i64_field(value: &Value, names: &[&str]) -> Option<i64> {
-    names.iter().find_map(|name| {
-        value.get(*name).and_then(Value::as_i64).or_else(|| {
-            value
-                .get(*name)
-                .and_then(Value::as_u64)
-                .map(|value| value as i64)
-        })
-    })
+fn duration_seconds(metadata: &Value, fields: &[(&str, i64)]) -> Result<Option<i64>> {
+    for &(field, multiplier) in fields {
+        if let Some(value) = metadata.get(field).filter(|value| !value.is_null()) {
+            let seconds = value
+                .as_i64()
+                .and_then(|duration| duration.checked_mul(multiplier))
+                .with_context(|| format!("{field} must be an integer within the duration range"))?;
+            return Ok(Some(seconds));
+        }
+    }
+    Ok(None)
 }
 
 async fn process_automod_action(
@@ -2259,7 +2305,7 @@ async fn process_automod_action(
                 .as_deref()
                 .context("automod escalation materialization requires user_id")?;
             let reason = automod_action_reason(&action);
-            let level = automod_escalation_level(&action);
+            let level = automod_escalation_level(&action)?;
             let materialization = tjarvis_db::materialize_automod_escalation(
                 pool,
                 tjarvis_db::AutomodEscalationDraft {
@@ -2342,12 +2388,9 @@ async fn live_automod_action_blockers(
         blockers.push("automod action has no guild_id".to_owned());
         return Ok(blockers);
     };
-    if effective_write_mode(
-        config,
-        requested_write_mode(pool, guild_id).await?.as_deref(),
-    ) != WriteMode::Live
-    {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
+    if let Some(blocker) = guild_write_blocker(config, pool, guild_id, "automod").await? {
+        blockers.push(blocker);
+        return Ok(blockers);
     }
 
     match action.action_kind.as_str() {
@@ -2380,12 +2423,17 @@ async fn live_automod_action_blockers(
                     action.action_kind
                 ));
             }
+            if action.action_kind == "escalate" {
+                if let Err(error) = automod_escalation_level(action) {
+                    blockers.push(error.to_string());
+                }
+            }
         }
         "timeout" => {
             if action.user_id.as_deref().is_none() {
                 blockers.push("automod timeout action has no user_id".to_owned());
             }
-            if let Err(error) = automod_timeout_duration_seconds(action) {
+            if let Err(error) = timeout_duration_seconds(&automod_moderation_metadata(action)) {
                 blockers.push(error.to_string());
             }
         }
@@ -2451,41 +2499,19 @@ fn automod_case_metadata(action: &tjarvis_db::AutomodActionExecutionRecord) -> V
     Value::Object(metadata)
 }
 
-fn automod_timeout_duration_seconds(
-    action: &tjarvis_db::AutomodActionExecutionRecord,
-) -> Result<i64> {
+fn automod_escalation_level(action: &tjarvis_db::AutomodActionExecutionRecord) -> Result<i32> {
     let metadata = automod_moderation_metadata(action);
-    json_i64_field(
-        &metadata,
-        &["duration_seconds", "timeout_seconds", "seconds"],
-    )
-    .or_else(|| {
-        json_i64_field(
-            &metadata,
-            &["duration_minutes", "timeout_minutes", "minutes"],
-        )
-        .map(|value| value * 60)
-    })
-    .or_else(|| {
-        json_i64_field(&metadata, &["duration_hours", "timeout_hours", "hours"])
-            .map(|value| value * 3600)
-    })
-    .context("automod timeout action requires metadata.duration_seconds")
-    .and_then(|seconds| {
-        if seconds <= 0 {
-            bail!("automod timeout duration must be greater than zero seconds");
-        }
-        let max_seconds = 28 * 24 * 60 * 60;
-        if seconds > max_seconds {
-            bail!("automod timeout duration cannot exceed 28 days");
-        }
-        Ok(seconds)
-    })
-}
-
-fn automod_escalation_level(action: &tjarvis_db::AutomodActionExecutionRecord) -> i32 {
-    let metadata = automod_moderation_metadata(action);
-    json_i64_field(&metadata, &["escalation_level", "level"]).unwrap_or(1) as i32
+    let Some(level) = metadata
+        .get("escalation_level")
+        .or_else(|| metadata.get("level"))
+        .filter(|level| !level.is_null())
+    else {
+        return Ok(1);
+    };
+    level
+        .as_i64()
+        .and_then(|level| i32::try_from(level).ok())
+        .context("escalation level must be a 32-bit integer")
 }
 
 fn merge_json_object(target: &mut serde_json::Map<String, Value>, value: Option<&Value>) {
@@ -2517,7 +2543,7 @@ async fn live_autorole_blockers(
         pool,
         &assignment.guild_id,
         &assignment.role_id,
-        "autorole",
+        "onboarding",
     )
     .await
 }
@@ -2527,20 +2553,13 @@ async fn live_role_assignment_blockers(
     pool: &PgPool,
     guild_id: &str,
     role_id: &str,
-    context: &str,
+    module_key: &str,
 ) -> Result<Vec<String>> {
     let mut blockers = Vec::new();
     if config.discord.token.is_none() {
         blockers.push("DISCORD_TOKEN is not configured".to_owned());
     }
-    if !effective_write_mode(
-        config,
-        requested_write_mode(pool, guild_id).await?.as_deref(),
-    )
-    .allows_live_writes()
-    {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
-    }
+    blockers.extend(guild_write_blocker(config, pool, guild_id, module_key).await?);
     if !blockers.is_empty() {
         return Ok(blockers);
     }
@@ -2550,11 +2569,11 @@ async fn live_role_assignment_blockers(
     let bot_role_ids = client
         .guild_member_roles(guild_id, &bot_user_id)
         .await
-        .with_context(|| format!("failed to fetch bot member roles for {context} preflight"))?;
+        .with_context(|| format!("failed to fetch bot member roles for {module_key} preflight"))?;
     let guild_roles = client
         .guild_roles(guild_id)
         .await
-        .with_context(|| format!("failed to fetch guild roles for {context} preflight"))?;
+        .with_context(|| format!("failed to fetch guild roles for {module_key} preflight"))?;
     blockers.extend(autorole_role_preflight_blockers(
         guild_id,
         role_id,
@@ -2605,6 +2624,8 @@ fn autorole_role_preflight_blockers(
 
     if !target_known {
         blockers.push("target role is not present in the current Discord role list".to_owned());
+    } else if target_position.is_none() {
+        blockers.push("target role has no known hierarchy position".to_owned());
     }
     if (bot_permissions & PERMISSION_ADMINISTRATOR) == 0
         && (bot_permissions & PERMISSION_MANAGE_ROLES) == 0
@@ -2625,10 +2646,10 @@ fn autorole_role_preflight_blockers(
     blockers
 }
 
-fn moderation_member_preflight_blockers(
+fn moderation_preflight_blockers(
     guild_id: &str,
     bot_role_ids: &[String],
-    target_role_ids: &[String],
+    target_role_ids: Option<&[String]>,
     guild_roles: &[tjarvis_discord::DiscordRoleSummary],
     required_permission: u64,
     required_permission_name: &str,
@@ -2636,7 +2657,6 @@ fn moderation_member_preflight_blockers(
     let mut blockers = Vec::new();
     let mut bot_permissions = 0_u64;
     let mut bot_highest_position: Option<i32> = None;
-    let mut target_highest_position = 0_i32;
 
     for role in guild_roles {
         let permissions = role
@@ -2654,14 +2674,6 @@ fn moderation_member_preflight_blockers(
                 }
             }
         }
-        if target_role_ids
-            .iter()
-            .any(|role_id| role_id == &role.role_id)
-        {
-            if let Some(position) = role.position {
-                target_highest_position = target_highest_position.max(position);
-            }
-        }
     }
 
     if (bot_permissions & PERMISSION_ADMINISTRATOR) == 0
@@ -2672,10 +2684,27 @@ fn moderation_member_preflight_blockers(
         ));
     }
 
+    // Unban only needs the guild permission. A member with no custom roles still
+    // requires a verified bot role above @everyone.
+    let Some(target_role_ids) = target_role_ids else {
+        return blockers;
+    };
+    let mut target_highest_position = 0;
+    for id in target_role_ids {
+        let Some(position) = guild_roles
+            .iter()
+            .find(|role| &role.role_id == id)
+            .and_then(|role| role.position)
+        else {
+            blockers.push("target member role hierarchy is incomplete".to_owned());
+            return blockers;
+        };
+        target_highest_position = target_highest_position.max(position);
+    }
+
     match bot_highest_position {
         Some(bot_position) if bot_position > target_highest_position => {}
         Some(_) => blockers.push("bot highest role must be above the target member".to_owned()),
-        None if target_highest_position == 0 => {}
         None => blockers.push("bot has no moderation role hierarchy position".to_owned()),
     }
 
@@ -2754,16 +2783,12 @@ async fn process_event_source_ingest(pool: &PgPool, job: &tjarvis_db::ClaimedJob
     let drafts = events.into_iter().map(event_draft).collect::<Vec<_>>();
 
     match tjarvis_db::insert_events_from_source(pool, &source, &drafts, actor_user_id).await {
-        Ok(records) => {
-            let run_id =
-                tjarvis_db::record_event_source_run(pool, source.id, "succeeded", None).await?;
-            Ok(json!({
-                "source_id": source.id,
-                "run_id": run_id,
-                "status": "succeeded",
-                "count": records.len(),
-            }))
-        }
+        Ok((run_id, records)) => Ok(json!({
+            "source_id": source.id,
+            "run_id": run_id,
+            "status": "succeeded",
+            "count": records.len(),
+        })),
         Err(error) => {
             let error_string = error.to_string();
             let _ = tjarvis_db::record_event_source_run(
@@ -2843,15 +2868,57 @@ fn event_draft(event: tjarvis_events::NormalizedEvent) -> tjarvis_db::EventDraft
     }
 }
 
+fn webhook_job_is_current(status: &str, response: &Value, job_id: Uuid) -> bool {
+    let owner = match status {
+        // Scheduled deliveries are created alongside their job without queue metadata.
+        "queued" => match response.get("queued_job_id") {
+            Some(owner) => owner,
+            None => return true,
+        },
+        "failed" if response["terminal"] != true => &response["job_id"],
+        _ => return false,
+    };
+    owner.as_str().and_then(|id| id.parse::<Uuid>().ok()) == Some(job_id)
+}
+
 async fn process_webhook_delivery(
     config: &AppConfig,
     pool: &PgPool,
     job: &tjarvis_db::ClaimedJob,
+    make_client: impl FnOnce(secrecy::SecretString) -> Result<tjarvis_webhooks::DiscordWebhookClient>,
 ) -> Result<Value> {
     let delivery_id = parse_delivery_id(&job.payload)?;
     let Some(delivery) = tjarvis_db::get_webhook_delivery_private(pool, delivery_id).await? else {
         bail!("webhook delivery {delivery_id} no longer exists");
     };
+    if delivery.status == "sending"
+        && metadata_uuid(&delivery.response_metadata, "job_id") == Some(job.id)
+        && delivery.response_metadata["attempt"]
+            .as_i64()
+            .is_some_and(|attempt| attempt < i64::from(job.attempts))
+    {
+        let reason = "Previous webhook POST has no confirmed receipt. Check the destination before retrying.";
+        mark_delivery_terminal(
+            pool,
+            delivery.id,
+            "failed",
+            false,
+            job,
+            json!({"operation":"send","reconciliation_required":true}),
+            Some(reason),
+        )
+        .await?;
+        return Ok(
+            json!({"delivery_id":delivery.id,"status":"failed","reconciliation_required":true}),
+        );
+    }
+    if !webhook_job_is_current(&delivery.status, &delivery.response_metadata, job.id) {
+        return Ok(json!({
+            "delivery_id": delivery.id,
+            "status": "skipped",
+            "reason": "receipt is terminal or belongs to another job",
+        }));
+    }
 
     let payload = match delivery_payload(&delivery) {
         Ok(payload) => payload,
@@ -2880,10 +2947,43 @@ async fn process_webhook_delivery(
         Some(guild_id) => requested_write_mode(pool, guild_id).await?,
         None => None,
     };
-    let live_allowed =
-        effective_write_mode(config, requested_write_mode.as_deref()).allows_live_writes();
-    let blockers = live_webhook_blockers(config, live_allowed);
+    let mut blockers = webhook_write_blockers(config, requested_write_mode.as_deref());
+    if let Some(id) = metadata_uuid(&delivery.request_metadata, "scheduled_announcement_id") {
+        if !tjarvis_db::scheduled_series_active(pool, id).await? {
+            blockers.push("event series is paused".to_owned());
+        }
+    }
     let operation = webhook_delivery_operation(&delivery.request_metadata);
+    if !delivery.dry_run && blockers.is_empty() {
+        let guild = delivery.guild_id.as_deref();
+        blockers.extend(module_blocker(pool, guild, &delivery.module_key).await?);
+        if delivery.module_key != tjarvis_webhooks::MODULE_KEY && blockers.is_empty() {
+            blockers.extend(module_blocker(pool, guild, tjarvis_webhooks::MODULE_KEY).await?);
+        }
+        if delivery.module_key == "roles" && blockers.is_empty() {
+            let panel = match metadata_uuid(&delivery.request_metadata, "role_panel_id") {
+                Some(id) => tjarvis_db::get_role_panel(pool, id).await?,
+                None => None,
+            };
+            let target = delivery.request_metadata["target_discord_message_id"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty());
+            if !panel.is_some_and(|panel| {
+                panel.enabled
+                    && Some(panel.guild_id.as_str()) == guild
+                    && panel.channel_id.is_some()
+                    && panel.channel_id == delivery.channel_id
+                    && panel
+                        .message_id
+                        .as_deref()
+                        .filter(|id| !id.trim().is_empty())
+                        == target
+                    && (operation == "edit") == target.is_some()
+            }) {
+                blockers.push("role panel was paused, removed or retargeted".to_owned());
+            }
+        }
+    }
     if delivery.dry_run || !blockers.is_empty() {
         let response_metadata = json!({
             "job_id": job.id,
@@ -2957,10 +3057,13 @@ async fn process_webhook_delivery(
         }));
     }
 
-    let discord_webhook_id = match delivery.webhook_discord_webhook_id.as_deref() {
-        Some(id) => id,
-        None => {
-            let error = "webhook delivery is not linked to a stored Discord webhook".to_owned();
+    let discord_webhook_id = match (
+        delivery.webhook_status.as_deref(),
+        delivery.webhook_discord_webhook_id.as_deref(),
+    ) {
+        (Some("active"), Some(id)) if !id.trim().is_empty() => id,
+        _ => {
+            let error = "delivery requires an active webhook for its guild and channel".to_owned();
             mark_delivery_terminal(
                 pool,
                 delivery.id,
@@ -3010,7 +3113,7 @@ async fn process_webhook_delivery(
         .token
         .clone()
         .context("DISCORD_TOKEN is not configured")?;
-    let client = tjarvis_webhooks::DiscordWebhookClient::new(bot_token)?;
+    let client = make_client(bot_token)?;
 
     let send_result = if operation == "edit" {
         let Some(target_message_id) = delivery
@@ -3045,6 +3148,11 @@ async fn process_webhook_delivery(
             )
             .await
     } else {
+        if !tjarvis_db::begin_webhook_post(pool, delivery.id, job).await? {
+            return Ok(
+                json!({"delivery_id": delivery.id, "status": "skipped", "reason":"already dispatched"}),
+            );
+        }
         client
             .send_webhook(discord_webhook_id, &webhook_token, &payload)
             .await
@@ -3119,6 +3227,45 @@ async fn process_webhook_delivery(
         }
         Err(error) => {
             let error_string = error.to_string();
+            let http = error.downcast_ref::<reqwest::Error>();
+            let status = http.and_then(reqwest::Error::status);
+            let rejected = status.is_some_and(|code| {
+                code.is_client_error()
+                    && !matches!(
+                        code,
+                        reqwest::StatusCode::REQUEST_TIMEOUT
+                            | reqwest::StatusCode::TOO_MANY_REQUESTS
+                    )
+            });
+            // PATCH targets one existing message. A POST can already have
+            // succeeded when the peer closes or sends an unreadable response.
+            let retryable = status == Some(reqwest::StatusCode::TOO_MANY_REQUESTS)
+                || http.is_some_and(reqwest::Error::is_connect)
+                || (operation == "edit" && http.is_some() && !rejected);
+            if !retryable {
+                let uncertain = operation == "send" && http.is_some() && !rejected;
+                let outcome = if uncertain { "failed" } else { "blocked" };
+                let reason = if uncertain {
+                    format!(
+                        "{error_string}. Check the destination before retrying this webhook POST."
+                    )
+                } else {
+                    error_string
+                };
+                mark_delivery_terminal(
+                    pool,
+                    delivery.id,
+                    outcome,
+                    false,
+                    job,
+                    json!({"operation":operation,"reconciliation_required":uncertain}),
+                    Some(&reason),
+                )
+                .await?;
+                return Ok(
+                    json!({"delivery_id":delivery.id,"status":outcome,"reconciliation_required":uncertain}),
+                );
+            }
             tjarvis_db::update_webhook_delivery_status(
                 pool,
                 delivery.id,
@@ -3205,10 +3352,11 @@ fn parse_reaction_mirror_id(payload: &Value) -> Result<Uuid> {
         .context("translation.reaction_mirror reaction_mirror_id must be a UUID")
 }
 
-fn live_reaction_mirror_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
+fn live_reaction_mirror_blockers(config: &AppConfig, requested: Option<&str>) -> Vec<String> {
     let mut blockers = Vec::new();
-    if !live_allowed {
-        blockers.push("guild runtime write mode is Test mode".to_owned());
+    let live_allowed = config.write_mode.for_guild(requested).allows_live_writes();
+    if let Some(blocker) = tjarvis_doctor::write_mode_blocker(config, live_allowed) {
+        blockers.push(blocker.to_owned());
     }
     if config.discord.token.is_none() {
         blockers.push("DISCORD_TOKEN is not configured".to_owned());
@@ -3556,221 +3704,107 @@ fn metadata_uuid(metadata: &Value, key: &str) -> Option<Uuid> {
         .and_then(|value| value.parse::<Uuid>().ok())
 }
 
-fn create_backup(config: &AppConfig) -> Result<BackupOutcome> {
-    fs::create_dir_all(&config.backup_dir).with_context(|| {
-        format!(
-            "failed to create backup directory {}",
-            config.backup_dir.display()
-        )
-    })?;
-
-    let path = config.backup_dir.join(format!(
-        "tjarvis-v3-{}.dump",
-        Utc::now().format("%Y%m%d%H%M%S")
-    ));
-
-    let dump_method = match run_pg_dump(config, &path)? {
-        "pg_dump" => "pg_dump",
-        "docker" => "docker",
-        _ => unreachable!("run_pg_dump only returns known methods"),
-    };
-
-    let verify_method = match verify_backup(&path)? {
-        "pg_restore" => "pg_restore",
-        "docker" => "docker",
-        _ => unreachable!("verify_backup only returns known methods"),
-    };
-
-    let size_bytes = fs::metadata(&path)
-        .with_context(|| format!("failed to stat backup file {}", path.display()))?
-        .len();
-
-    Ok(BackupOutcome {
-        path,
-        size_bytes,
-        dump_method,
-        verify_method,
-    })
-}
-
-fn run_pg_dump(config: &AppConfig, path: &Path) -> Result<&'static str> {
-    match run_pg_dump_direct(config, path)? {
-        ToolResult::Succeeded => Ok("pg_dump"),
-        ToolResult::Missing => match run_pg_dump_docker(path)? {
-            ToolResult::Succeeded => Ok("docker"),
-            ToolResult::Missing => {
-                let _ = fs::remove_file(path);
-                bail!("neither pg_dump nor docker is available for backup creation")
-            }
-            ToolResult::Failed(error) => {
-                let _ = fs::remove_file(path);
-                bail!(error)
-            }
-        },
-        ToolResult::Failed(error) => {
-            let _ = fs::remove_file(path);
-            bail!(error)
-        }
-    }
-}
-
-fn verify_backup(path: &Path) -> Result<&'static str> {
-    match run_pg_restore_direct(path)? {
-        ToolResult::Succeeded => Ok("pg_restore"),
-        ToolResult::Missing => match run_pg_restore_docker(path)? {
-            ToolResult::Succeeded => Ok("docker"),
-            ToolResult::Missing => {
-                bail!("neither pg_restore nor docker is available for backup verification")
-            }
-            ToolResult::Failed(error) => bail!(error),
-        },
-        ToolResult::Failed(error) => bail!(error),
-    }
-}
-
-fn run_pg_dump_direct(config: &AppConfig, path: &Path) -> Result<ToolResult> {
-    let database = DatabaseParts::parse(config.database_url.expose_secret())?;
-    let output =
-        File::create(path).with_context(|| format!("failed to create {}", path.display()))?;
-    let mut command = ProcessCommand::new("pg_dump");
-    command
-        .arg("-h")
-        .arg(database.host)
-        .arg("-p")
-        .arg(database.port.to_string())
-        .arg("-U")
-        .arg(database.user)
-        .arg("-d")
-        .arg(database.database)
-        .args(["-Fc", "--no-owner", "--no-privileges"])
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::piped());
-    if let Some(password) = database.password {
-        command.env("PGPASSWORD", password);
-    }
-
-    run_tool(command, "pg_dump")
-}
-
-fn run_pg_dump_docker(path: &Path) -> Result<ToolResult> {
-    let output =
-        File::create(path).with_context(|| format!("failed to create {}", path.display()))?;
-    let mut command = ProcessCommand::new("docker");
-    command
-        .args([
-            "exec",
-            "tjarvis-v3-postgres-1",
-            "pg_dump",
-            "-U",
-            "tjarvis",
-            "-d",
-            "tjarvis",
-            "-Fc",
-            "--no-owner",
-            "--no-privileges",
-        ])
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::piped());
-
-    run_tool(command, "docker pg_dump")
-}
-
-fn run_pg_restore_direct(path: &Path) -> Result<ToolResult> {
-    let mut command = ProcessCommand::new("pg_restore");
-    command
-        .arg("--list")
-        .stdin(Stdio::from(File::open(path).with_context(|| {
-            format!("failed to open {}", path.display())
-        })?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    run_tool(command, "pg_restore")
-}
-
-fn run_pg_restore_docker(path: &Path) -> Result<ToolResult> {
-    let mut command = ProcessCommand::new("docker");
-    command
-        .args([
-            "exec",
-            "-i",
-            "tjarvis-v3-postgres-1",
-            "pg_restore",
-            "--list",
-        ])
-        .stdin(Stdio::from(File::open(path).with_context(|| {
-            format!("failed to open {}", path.display())
-        })?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    run_tool(command, "docker pg_restore")
-}
-
-fn run_tool(mut command: ProcessCommand, label: &str) -> Result<ToolResult> {
-    match command.output() {
-        Ok(output) if output.status.success() => Ok(ToolResult::Succeeded),
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            Ok(ToolResult::Failed(format!(
-                "{label} failed with status {}: {}",
-                output.status,
-                stderr.trim()
-            )))
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ToolResult::Missing),
-        Err(error) => Err(error).with_context(|| format!("failed to start {label}")),
-    }
-}
-
-struct DatabaseParts {
-    host: String,
-    port: u16,
-    user: String,
-    password: Option<String>,
-    database: String,
-}
-
-impl DatabaseParts {
-    fn parse(database_url: &str) -> Result<Self> {
-        let url = Url::parse(database_url).context("DATABASE_URL must be a PostgreSQL URL")?;
-        let host = url
-            .host_str()
-            .context("DATABASE_URL must include a host")?
-            .to_owned();
-        let user = url.username();
-        if user.is_empty() {
-            bail!("DATABASE_URL must include a username");
-        }
-        let database = url.path().trim_start_matches('/');
-        if database.is_empty() {
-            bail!("DATABASE_URL must include a database name");
-        }
-
-        Ok(Self {
-            host,
-            port: url.port().unwrap_or(5432),
-            user: user.to_owned(),
-            password: url.password().map(str::to_owned),
-            database: database.to_owned(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    mod webhook_ack;
+
     use super::*;
     use serde_json::json;
+    use tjarvis_core::WriteMode;
 
     #[test]
-    fn parses_postgres_url_without_exposing_password() {
-        let parts = DatabaseParts::parse("postgresql://user:secret@postgres:5433/tjarvis").unwrap();
+    fn scheduled_jobs_retain_dry_run_intent_and_reject_malformed_flags() {
+        assert!(!scheduled_as_test(&json!({}))); // legacy dispatch
+        assert!(!scheduled_as_test(&json!({"dry_run":false})));
+        for flag in [json!(true), json!("false"), json!(null), json!(0)] {
+            assert!(scheduled_as_test(&json!({"dry_run":flag})));
+        }
+    }
 
-        assert_eq!(parts.host, "postgres");
-        assert_eq!(parts.port, 5433);
-        assert_eq!(parts.user, "user");
-        assert_eq!(parts.password.as_deref(), Some("secret"));
-        assert_eq!(parts.database, "tjarvis");
+    #[test]
+    fn webhook_and_reaction_workers_require_two_live_gates() {
+        let mut config = AppConfig::from_source(|key| match key {
+            "DISCORD_TOKEN" | "TJARVIS_WEBHOOK_TOKEN_KEY" => Some("fixture".into()),
+            _ => None,
+        })
+        .unwrap();
+        for (global, guild, allowed) in [
+            (WriteMode::DryRun, Some("live"), false),
+            (WriteMode::Live, None, false),
+            (WriteMode::Live, Some("malformed"), false),
+            (WriteMode::Live, Some("dry_run"), false),
+            (WriteMode::Live, Some("live"), true),
+        ] {
+            config.write_mode = global;
+            assert_eq!(webhook_write_blockers(&config, guild).is_empty(), allowed);
+            assert_eq!(
+                live_reaction_mirror_blockers(&config, guild).is_empty(),
+                allowed
+            );
+        }
+    }
+
+    #[test]
+    fn role_and_reaction_retries_require_the_owning_job_and_attempt_budget() {
+        use reqwest::StatusCode;
+
+        let mut job = tjarvis_db::ClaimedJob {
+            id: Uuid::new_v4(),
+            job_kind: tjarvis_db::REACTION_ROLE_ASSIGNMENT_JOB_KIND.to_owned(),
+            payload: json!({}),
+            attempts: 1,
+            max_attempts: 2,
+            run_at: Utc::now(),
+        };
+        let owner = Some(job.id);
+        assert!(mutation_job_is_current("queued", owner, &job));
+        assert!(!mutation_job_is_current("failed", owner, &job));
+        for status in [
+            None,
+            Some(StatusCode::SERVICE_UNAVAILABLE),
+            Some(StatusCode::TOO_MANY_REQUESTS),
+            Some(StatusCode::REQUEST_TIMEOUT),
+        ] {
+            assert_eq!(mutation_failure_status(&job, status), "retrying");
+        }
+        assert_eq!(
+            mutation_failure_status(&job, Some(StatusCode::FORBIDDEN)),
+            "blocked"
+        );
+        job.attempts = 2;
+        assert_eq!(
+            mutation_failure_status(&job, Some(StatusCode::SERVICE_UNAVAILABLE)),
+            "failed"
+        );
+        for status in ["queued", "dry_run_queued", "retrying", "failed"] {
+            assert!(mutation_job_is_current(status, owner, &job));
+            assert!(!mutation_job_is_current(status, Some(Uuid::new_v4()), &job));
+            assert!(!mutation_job_is_current(status, None, &job));
+        }
+        for status in ["sent", "assigned", "removed", "blocked", "dry_run"] {
+            assert!(!mutation_job_is_current(status, owner, &job));
+        }
+    }
+
+    #[test]
+    fn webhook_worker_only_processes_current_jobs_and_their_retries() {
+        let id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let queued = json!({"queued_job_id": id});
+        let failed = json!({"job_id": id});
+        assert!(!webhook_job_is_current(
+            "failed",
+            &json!({"job_id":id,"terminal":true}),
+            id
+        ));
+        assert!(webhook_job_is_current("queued", &json!({}), id));
+        assert!(webhook_job_is_current("queued", &queued, id));
+        assert!(webhook_job_is_current("failed", &failed, id));
+        assert!(!webhook_job_is_current("queued", &queued, other));
+        assert!(!webhook_job_is_current("failed", &failed, other));
+        for status in ["sent", "blocked", "dry_run", "planned"] {
+            assert!(!webhook_job_is_current(status, &queued, id));
+        }
     }
 
     #[test]
@@ -3945,6 +3979,40 @@ mod tests {
     }
 
     #[test]
+    fn role_and_member_actions_require_known_hierarchy_positions() {
+        let roles = [
+            discord_role("guild", Some(0), PERMISSION_ADMINISTRATOR),
+            discord_role("bot", Some(2), 0),
+            discord_role("unknown", None, 0),
+        ];
+        let bot = ["bot".to_owned()];
+        for target in ["unknown", "missing"] {
+            assert!(!autorole_role_preflight_blockers("guild", target, &bot, &roles).is_empty());
+            assert!(!moderation_preflight_blockers(
+                "guild",
+                &bot,
+                Some(&[target.to_owned()]),
+                &roles,
+                PERMISSION_BAN_MEMBERS,
+                "Ban Members",
+            )
+            .is_empty());
+        }
+        let check = |target: Option<&[String]>| {
+            moderation_preflight_blockers(
+                "guild",
+                &[],
+                target,
+                &roles,
+                PERMISSION_BAN_MEMBERS,
+                "Ban Members",
+            )
+        };
+        assert!(!check(Some(&[])).is_empty());
+        assert!(check(None).is_empty());
+    }
+
+    #[test]
     fn moderation_preflight_requires_moderate_members() {
         let roles = vec![
             discord_role("guild", Some(0), 0),
@@ -3952,10 +4020,10 @@ mod tests {
             discord_role("target-role", Some(1), 0),
         ];
 
-        let blockers = moderation_member_preflight_blockers(
+        let blockers = moderation_preflight_blockers(
             "guild",
             &[String::from("bot-role")],
-            &[String::from("target-role")],
+            Some(&[String::from("target-role")]),
             &roles,
             PERMISSION_MODERATE_MEMBERS,
             "Moderate Members",
@@ -3975,10 +4043,10 @@ mod tests {
             discord_role("target-role", Some(6), 0),
         ];
 
-        let blockers = moderation_member_preflight_blockers(
+        let blockers = moderation_preflight_blockers(
             "guild",
             &[String::from("bot-role")],
-            &[String::from("target-role")],
+            Some(&[String::from("target-role")]),
             &roles,
             PERMISSION_MODERATE_MEMBERS,
             "Moderate Members",
@@ -3998,10 +4066,10 @@ mod tests {
             discord_role("target-role", Some(1), 0),
         ];
 
-        let blockers = moderation_member_preflight_blockers(
+        let blockers = moderation_preflight_blockers(
             "guild",
             &[String::from("bot-role")],
-            &[String::from("target-role")],
+            Some(&[String::from("target-role")]),
             &roles,
             PERMISSION_MODERATE_MEMBERS,
             "Moderate Members",
@@ -4020,6 +4088,33 @@ mod tests {
 
         action.result = json!({ "metadata": { "delete_message_days": 8 } });
         assert!(moderation_ban_delete_message_seconds(&action).is_err());
+    }
+
+    #[test]
+    fn moderation_durations_reject_overflow_and_invalid_units() {
+        for metadata in [
+            json!({"duration_minutes": i64::MAX}),
+            json!({"timeout_hours": i64::MIN}),
+            json!({"duration_seconds": u64::MAX}),
+            json!({"duration_hours": 673}),
+        ] {
+            let action = moderation_action("timeout", metadata);
+            assert!(moderation_timeout_duration(&action).is_err());
+        }
+        let action = moderation_action("timeout", json!({"timeout_hours": 672}));
+        assert_eq!(
+            moderation_timeout_duration(&action).unwrap(),
+            ChronoDuration::days(28)
+        );
+        for metadata in [
+            json!({"delete_message_days": i64::MAX}),
+            json!({"delete_message_hours": u64::MAX}),
+            json!({"message_delete_minutes": -1}),
+            json!({"message_delete_seconds": 1.25}),
+        ] {
+            let action = moderation_action("ban", metadata);
+            assert!(moderation_ban_delete_message_seconds(&action).is_err());
+        }
     }
 
     fn moderation_action(

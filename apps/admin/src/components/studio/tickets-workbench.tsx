@@ -15,6 +15,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordRoleRecord,
+  discordRolesQuery,
+  type DiscordChannelRecord,
+  isMessageChannel,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -38,31 +47,8 @@ import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
+import { moduleReceiptsQuery, selectedChannel, selectedRole, ticketStaffRole } from "./workbench-data";
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  last_error: string | null;
-};
-
-type DiscordRoleRecord = {
-  role_id: string;
-  name: string | null;
-  position: number | null;
-  is_deleted: boolean;
-};
 
 type TicketCategoryConfig = {
   transcripts_enabled?: boolean;
@@ -122,15 +108,6 @@ type FormView = {
   fields: FormFieldRecord[];
 };
 
-type WebhookDeliveryRecord = {
-  id?: string;
-  channel_id?: string | null;
-  module_key?: string;
-  status?: string;
-  dry_run?: boolean;
-  created_at?: string;
-};
-
 type CategoriesPayload = {
   categories?: TicketCategoryRecord[];
 };
@@ -141,18 +118,6 @@ type TicketsPayload = {
 
 type FormsPayload = {
   forms?: FormView[];
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
-};
-
-type DiscordRolesPayload = {
-  roles?: DiscordRoleRecord[];
-};
-
-type WebhookDeliveriesPayload = {
-  deliveries?: WebhookDeliveryRecord[];
 };
 
 type TicketOpenPayload = {
@@ -190,7 +155,7 @@ export function TicketsWorkbench({
 }) {
   const queryClient = useQueryClient();
   const data = useTicketsData(overview.guildId);
-  const canWrite = session.authenticated;
+  const canWrite = session.authenticated && session.guild_id === overview.guildId;
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [categoryName, setCategoryName] = useState("Support");
   const [categoryEnabled, setCategoryEnabled] = useState(false);
@@ -224,8 +189,9 @@ export function TicketsWorkbench({
     ? data.forms.find((form) => form.form.id === selectedFormId) ?? null
     : null;
   const preferredChannelId = preferredTicketChannelId(data.channelOptions);
-  const effectiveChannelId = safeChannelId(openChannelId, data.channelOptions, preferredChannelId);
-  const effectiveStaffRoleId = safeRoleId(staffRoleId, data.roleOptions, "");
+  const effectiveChannelId = selectedChannel(openChannelId, data.channelOptions, preferredChannelId);
+  const categoryUnavailable = !!selectedCategoryId && !activeCategory;
+  const staffRole = ticketStaffRole(staffRoleId, activeCategory?.config?.staff_role_id, data.roleOptions);
   const previewTitle = serverPreview ? ticketSubject || categoryName : ticketSubject || `New ${categoryName} ticket`;
   const previewContent = serverPreview || buildLocalTicketPreview(categoryName, openerUserId, ticketSubject, ticketSummary);
 
@@ -235,12 +201,13 @@ export function TicketsWorkbench({
 
   function categoryConfig(): TicketCategoryConfig {
     return {
+      ...activeCategory?.config,
       transcripts_enabled: transcriptsEnabled,
       priority_enabled: priorityEnabled,
       anonymous_allowed: anonymousAllowed,
       auto_close_enabled: autoCloseEnabled,
       auto_close_hours: Number.parseInt(autoCloseHours, 10) || 72,
-      staff_role_id: effectiveStaffRoleId || null,
+      staff_role_id: staffRole.id,
       opening_prompt: openingPrompt,
     };
   }
@@ -248,7 +215,7 @@ export function TicketsWorkbench({
   async function refreshTickets() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["tickets-workbench"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
@@ -331,13 +298,13 @@ export function TicketsWorkbench({
         ...actorPayload(),
       };
       if (activeCategory) {
-        return requestTicketsApi<TicketCategoryRecord>(`tickets/categories/${encodeURIComponent(activeCategory.id)}`, {
+        return fetchAdminApi<TicketCategoryRecord>(`tickets/categories/${encodeURIComponent(activeCategory.id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
       }
-      return requestTicketsApi<TicketCategoryRecord>("tickets/categories", {
+      return fetchAdminApi<TicketCategoryRecord>("tickets/categories", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -358,7 +325,7 @@ export function TicketsWorkbench({
 
   const toggleCategory = useMutation({
     mutationFn: ({ category, enabled }: { category: TicketCategoryRecord; enabled: boolean }) =>
-      requestTicketsApi<TicketCategoryRecord>(`tickets/categories/${encodeURIComponent(category.id)}`, {
+      fetchAdminApi<TicketCategoryRecord>(`tickets/categories/${encodeURIComponent(category.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -381,7 +348,7 @@ export function TicketsWorkbench({
 
   const openTicket = useMutation({
     mutationFn: (category: TicketCategoryRecord) =>
-      requestTicketsApi<TicketOpenPayload>(`tickets/categories/${encodeURIComponent(category.id)}/open`, {
+      fetchAdminApi<TicketOpenPayload>(`tickets/categories/${encodeURIComponent(category.id)}/open`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -414,13 +381,13 @@ export function TicketsWorkbench({
         ...actorPayload(),
       };
       if (activeForm) {
-        return requestTicketsApi<FormRecord>(`forms/${encodeURIComponent(activeForm.form.id)}`, {
+        return fetchAdminApi<FormRecord>(`forms/${encodeURIComponent(activeForm.form.id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
       }
-      return requestTicketsApi<FormRecord>("forms", {
+      return fetchAdminApi<FormRecord>("forms", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -443,7 +410,7 @@ export function TicketsWorkbench({
 
   const toggleForm = useMutation({
     mutationFn: ({ form, enabled }: { form: FormRecord; enabled: boolean }) =>
-      requestTicketsApi<FormRecord>(`forms/${encodeURIComponent(form.id)}`, {
+      fetchAdminApi<FormRecord>(`forms/${encodeURIComponent(form.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -466,7 +433,7 @@ export function TicketsWorkbench({
 
   const addField = useMutation({
     mutationFn: (formId: string) =>
-      requestTicketsApi<FormFieldRecord>(`forms/${encodeURIComponent(formId)}/fields`, {
+      fetchAdminApi<FormFieldRecord>(`forms/${encodeURIComponent(formId)}/fields`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -493,7 +460,7 @@ export function TicketsWorkbench({
 
   const submitForm = useMutation({
     mutationFn: (formId: string) =>
-      requestTicketsApi<FormSubmitPayload>(`forms/${encodeURIComponent(formId)}/submit`, {
+      fetchAdminApi<FormSubmitPayload>(`forms/${encodeURIComponent(formId)}/submit`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -545,7 +512,7 @@ export function TicketsWorkbench({
             { label: "Configure", detail: "Category and intake form", state: data.categoriesState },
             { label: "Preview", detail: "Discord owner view", state: "test-mode" },
             { label: "Test", detail: "Open a safe ticket", state: data.ticketsState },
-            { label: "Proof", detail: "Transcript and delivery", state: data.formsState },
+            { label: "Proof", detail: "Delivery receipts", state: data.receipts?.state ?? "watch" },
             { label: "Publish", detail: activeCategory?.enabled ? "Enabled" : "Explicit enable", state: activeCategory?.enabled ? "ready" : "needs-proof" },
           ]}
         />
@@ -575,7 +542,14 @@ export function TicketsWorkbench({
             </Field>
             <Field>
               <FieldLabel>Staff role</FieldLabel>
-              <RoleSelect roles={data.roleOptions} value={effectiveStaffRoleId} onValueChange={setStaffRoleId} includeNone />
+              <RoleSelect roles={data.roleOptions} value={staffRoleId} onValueChange={setStaffRoleId} includeNone />
+              {categoryUnavailable ? (
+                <FieldDescription>The saved category is unavailable. Reload the category list before editing.</FieldDescription>
+              ) : staffRole.invalid ? (
+                <FieldDescription>The selected role is unavailable. Sync roles or choose another before saving.</FieldDescription>
+              ) : staffRole.unavailable ? (
+                <FieldDescription>The saved role is unavailable. Saving will keep it unless you choose another role or clear it.</FieldDescription>
+              ) : null}
             </Field>
             <Field>
               <FieldLabel htmlFor="ticket-auto-close-hours">Auto-close hours</FieldLabel>
@@ -611,7 +585,7 @@ export function TicketsWorkbench({
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
-            <Button type="button" disabled={!canWrite || busy || !categoryName.trim()} onClick={() => saveCategory.mutate()}>
+            <Button type="button" disabled={!canWrite || busy || categoryUnavailable || staffRole.invalid || !categoryName.trim()} onClick={() => saveCategory.mutate()}>
               {activeCategory ? <SaveIcon data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
               {activeCategory ? "Save category" : "Create category"}
             </Button>
@@ -704,6 +678,9 @@ export function TicketsWorkbench({
             <Field>
               <FieldLabel>Receipt channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectiveChannelId} onValueChange={setOpenChannelId} />
+              {openChannelId && !effectiveChannelId && (
+                <FieldDescription>The selected channel is unavailable. Sync channels or choose another before testing.</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel htmlFor="ticket-opener">Opener user id</FieldLabel>
@@ -941,8 +918,7 @@ export function TicketsProof({
   session: AdminSession;
 }) {
   const data = useTicketsData(overview.guildId);
-  const latestTicket = data.tickets[0];
-  const latestDelivery = data.deliveries[0];
+  const latestDelivery = data.receipts?.latest;
   const rows = [
     {
       label: "Admin session",
@@ -960,13 +936,11 @@ export function TicketsProof({
       state: data.formsState,
     },
     {
-      label: "Latest proof",
-      detail: latestTicket?.id
-        ? `${recordStatusLabel(latestTicket.status)} ticket ${shortId(latestTicket.id)} opened by ${shortId(latestTicket.opener_user_id)}.`
-        : latestDelivery?.id
-          ? `${recordStatusLabel(latestDelivery.status)} ticket delivery ${shortId(latestDelivery.id)}.`
-          : "Open a ticket or submit a form to create proof.",
-      state: latestTicket || latestDelivery ? "ready" : "watch",
+      label: "Latest ticket delivery",
+      detail: latestDelivery
+        ? `${recordStatusLabel(latestDelivery.status)} ticket delivery ${shortId(latestDelivery.id)}.`
+        : data.receipts?.error ?? "Open a ticket in test mode to record a receipt.",
+      state: data.receipts?.state ?? "watch",
     },
   ] as const;
 
@@ -1077,6 +1051,9 @@ function RoleSelect({
       <SelectContent>
         <SelectGroup>
           {includeNone ? <SelectItem value="none">No staff role</SelectItem> : null}
+          {value && !selectedRole(value, roles) && (
+            <SelectItem value={value} disabled>Unavailable role {shortId(value)}</SelectItem>
+          )}
           {roles.map((role) => (
             <SelectItem value={role.role_id} key={role.role_id}>
               {roleLabel(role)}
@@ -1111,9 +1088,9 @@ function useTicketsData(guildId: string) {
   const categoriesQuery = useTicketsQuery<CategoriesPayload>(`tickets/categories?guild_id=${guild}`);
   const ticketsQuery = useTicketsQuery<TicketsPayload>(`tickets?guild_id=${guild}`);
   const formsQuery = useTicketsQuery<FormsPayload>(`forms?guild_id=${guild}`);
-  const channelsQuery = useTicketsQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const rolesQuery = useTicketsQuery<DiscordRolesPayload>(`discord/guilds/${guild}/roles`);
-  const deliveriesQuery = useTicketsQuery<WebhookDeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&module_key=tickets&limit=10`);
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const rolesQuery = useQuery(discordRolesQuery(guildId));
+  const deliveriesQuery = useQuery(moduleReceiptsQuery(guildId, "tickets"));
 
   const categories = useMemo(
     () => (categoriesQuery.data?.ok ? categoriesQuery.data.payload?.categories ?? [] : []),
@@ -1135,14 +1112,10 @@ function useTicketsData(guildId: string) {
     () => (rolesQuery.data?.ok ? rolesQuery.data.payload?.roles ?? [] : []),
     [rolesQuery.data]
   );
-  const deliveries = useMemo(
-    () => (deliveriesQuery.data?.ok ? deliveriesQuery.data.payload?.deliveries ?? [] : []),
-    [deliveriesQuery.data]
-  );
   const channelOptions = useMemo(
     () =>
       channels
-        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .filter(isMessageChannel)
         .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
     [channels]
   );
@@ -1160,7 +1133,7 @@ function useTicketsData(guildId: string) {
     forms,
     channels,
     roles,
-    deliveries,
+    receipts: deliveriesQuery.data,
     channelOptions,
     roleOptions,
     isFetching:
@@ -1173,7 +1146,6 @@ function useTicketsData(guildId: string) {
     categoriesState: stateFromResult(categoriesQuery.data, categoriesQuery.isFetching),
     ticketsState: stateFromResult(ticketsQuery.data, ticketsQuery.isFetching),
     formsState: stateFromResult(formsQuery.data, formsQuery.isFetching),
-    deliveriesState: stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
     categoriesLabel: labelFromResult(categoriesQuery.data, categoriesQuery.isFetching),
     categoriesDetail: categoriesQuery.data?.ok
       ? `${categories.length} ticket category record(s) loaded from Rust.`
@@ -1187,40 +1159,10 @@ function useTicketsData(guildId: string) {
 function useTicketsQuery<T>(path: string) {
   return useQuery({
     queryKey: ["tickets-workbench", path],
-    queryFn: () => fetchTicketsApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchTicketsApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestTicketsApi<T>(path, { method: "GET" });
-}
-
-async function requestTicketsApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
@@ -1260,7 +1202,7 @@ function protectedDetail(result: ApiResult<unknown> | undefined, fallback: strin
     return fallback;
   }
   if (result.status === 401 || result.status === 403) {
-    return "Discord owner session is required.";
+    return result.status === 401 ? "Sign in to manage this server." : "This session does not have access to that resource.";
   }
   return result.error ?? `Rust returned HTTP ${result.status}.`;
 }
@@ -1323,23 +1265,6 @@ function preferredTicketChannelId(channels: DiscordChannelRecord[]) {
     channels[0]?.channel_id ??
     ""
   );
-}
-
-function safeChannelId(value: string, channels: DiscordChannelRecord[], fallback: string) {
-  if (channels.some((channel) => channel.channel_id === value)) {
-    return value;
-  }
-  return fallback;
-}
-
-function safeRoleId(value: string, roles: DiscordRoleRecord[], fallback: string) {
-  if (!value) {
-    return "";
-  }
-  if (roles.some((role) => role.role_id === value)) {
-    return value;
-  }
-  return fallback;
 }
 
 function channelLabel(channel: DiscordChannelRecord) {

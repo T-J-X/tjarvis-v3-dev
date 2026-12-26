@@ -1,5 +1,7 @@
 # Runbook
 
+For development or review, start with [isolated validation](ISOLATED_VALIDATION.md). Those checks create a disposable database and use synthetic Discord data. They require no access to an operational host.
+
 ## Environment
 
 Create a real `.env` from `.env.example` and fill only new V3 secrets.
@@ -136,7 +138,7 @@ Default local/private operation can stay on:
 TJARVIS_ADMIN_MODE=tailscale_only
 ```
 
-For Discord-login admin access, configure:
+For Discord login, Rust requires `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_OWNER_USER_ID` and the settings below. Select the server at login or configure `DISCORD_DEV_GUILD_ID`. Set `TJARVIS_PUBLIC_BASE_URL` to the dashboard's HTTPS origin.
 
 ```bash
 TJARVIS_ADMIN_MODE=discord_rbac
@@ -163,7 +165,8 @@ In Discord Developer Portal, add this OAuth2 redirect URI:
 The login flow uses Discord OAuth `identify` to learn the browser user's Discord id, then the V3 bot token calls Discord's guild-member endpoint to read that user's active role ids in the selected guild. The saved `/admin/setup` RBAC policy decides whether the session is granted:
 
 - `DISCORD_OWNER_USER_ID` can enter when owner bypass is enabled.
-- Any selected cached guild role can enter, for example an `assistant admin` role.
+- Any explicitly selected guild role can enter. The implicit `@everyone` role is excluded. Turning off owner bypass requires a selected, synced, non-deleted role.
+- Rust checks the current policy against the signed role claims on each request. The cookie binds the guild and the audit actor. Instance backups require the owner in this mode.
 - If a user's Discord roles change after login, have them sign out or wait for `TJARVIS_ADMIN_SESSION_TTL_SECONDS` to expire so the role check refreshes.
 
 Relevant routes:
@@ -175,11 +178,21 @@ Relevant routes:
 /api/admin/session
 ```
 
-In `discord_rbac`, admin pages, `/api/status`, `/api/doctor`, and protected admin writes require the Discord admin session cookie. `/health`, `/ready`, and `/api/admin/session` remain public health/session probes.
+In `discord_rbac`, protected data reads and mutations require a signed session. `/health`, `/ready` and `/api/admin/session` remain public probes. OAuth establishment and the optional developer form use separate auth routes. Developer login is disabled by default and remains unavailable in production. In an isolated development or test environment only, explicitly enable it as described in the README; the configured synthetic guild and current credentials are rechecked for every developer session.
+
+The HTTP examples below assume `tailscale_only`. Only a daemon bound to loopback receiving a read without `x-forwarded-host` permits protected reads without the configured shared secret. Compose binds Rust to `0.0.0.0` inside the container and publishes the port on host loopback. For Compose, add `-H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET"` to all protected GET examples too. Every mutation requires authentication.
+
+## Publishing and receipts
+
+The daemon setting `TJARVIS_WRITE_MODE` and the guild setting `runtime.write_mode` must both explicitly be `live`. Missing or malformed guild values keep the guild in Test mode. A global Test switch rejects new Live preferences. Clear stale requests through the Publishing page. Check the effective mode at `GET /api/admin/write-mode?guild_id=<guild>`. Doctor, module, identity and destination checks still apply.
+
+Use `dry_run: true` for a test on webhook create, check or send, event announcement and role panel publish. A client cannot raise either switch. For activity lists, `GET /api/logs?summary=true&guild_id=<guild>` omits detailed audit metadata. For delivery proof, use `GET /api/webhook-deliveries?guild_id=<guild>&module_key=<module>`. Rust applies both filters before the limit.
+
+Check the final receipt before retrying a delivery. A webhook POST with no reliable acknowledgement may have reached its destination. If the response metadata flags `details.reconciliation_required`, inspect the destination first. Re-enqueue the receipt only if it is safe to send again. Do not interpret a successful worker tick as a Discord acknowledgement.
 
 ## Frontend Framework And Design
 
-The owner console is a Rust-rendered Leptos SSR frontend served by the Axum daemon. Keep this direction for V3. It is fast, keeps the admin surface inside the Rust workspace, and avoids a separate JavaScript app for a private operator console.
+The built-in Leptos SSR frontend is served by the Axum daemon. An optional [Next frontend](NEXT_ADMIN_FRONTEND.md) can serve the same console routes while Rust retains API and session ownership.
 
 Use targeted Leptos hydration/islands later only where a control needs richer client state. Dioxus is deferred unless V3 later needs a native desktop/mobile app.
 
@@ -200,7 +213,7 @@ curl http://127.0.0.1:8787/admin/doctor
 curl "http://127.0.0.1:8787/api/logs?guild_id=<guild>&limit=25"
 ```
 
-Admin reads are private on loopback in `tailscale_only` mode. Non-loopback admin reads in `tailscale_only` require `x-tjarvis-admin-secret`. In `discord_rbac` mode, users log in with Discord and the browser session gates page/API access. The Guilds and Channels pages read from the PostgreSQL Discord cache; run channel sync after changing Discord permissions.
+In `discord_rbac` mode, the signed browser session gates page and API access. The Guilds and Channels pages read from the PostgreSQL Discord cache. Run channel sync after changing Discord permissions.
 
 The admin shell currently has the V3 visual pass: animated TJARVIS V3 mark, icon navigation, dark glass shell, flatter data panels, modern font stack, safe-area mobile app bar, accessible module drawer, bottom navigation, 44px touch targets, contained tables/forms, and reduced-motion handling.
 
@@ -210,6 +223,8 @@ The latest static-render browser QA covered 25 owner-console routes across `320x
 
 ## Events And Onboarding Console
 
+The following forms and session storage behavior describe the built-in Leptos console in shared-secret mode. The Next frontend uses a signed session in `discord_rbac` and opens Events Studio at `/admin/events/studio`.
+
 Use `/admin/events?guild_id=<guild-id>` to create JSON/ICS event sources, choose default announcement channels, give event posts a webhook alias/avatar, add an optional role mention, compose heading/subheading/one-line/activity-list copy, preview the Discord-style post, enqueue source ingest, schedule announcement posts, create per-event reminders, and queue immediate event announcements.
 
 The same Events page now has a Recurring Calendar form for weekly, biweekly, and triweekly schedules. A recurring series stores channel, cadence, IANA timezone, Monday-Sunday send day, local send time, optional end date, role mention, alias/avatar, heading, subheading, one-line copy, Monday-Sunday activity fields, and reminder offsets. The `events.series.materialize` worker turns enabled series into scheduled announcement and reminder jobs ahead of time and queues a future top-up job while the series stays enabled.
@@ -218,9 +233,9 @@ Use `/admin/onboarding?guild_id=<guild-id>` to create welcome/arrival and depart
 
 The browser stores the admin secret only in session storage for write calls. Alias fields become webhook `username` overrides, and avatar URL fields become webhook `avatar_url` overrides. They do not create extra Discord bots.
 
-Manual event announcements, scheduled announcements, and event reminders can live-send through the latest active webhook for the selected channel. If no active webhook exists, or if live-write gates are still dry-run, the dispatcher creates dry-run receipts instead. Manual event posts materialize back into `event_posts`, and reminders materialize back into `event_reminders`, after `webhook.delivery` finishes.
+Manual event announcements, scheduled announcements and event reminders can send through the latest active webhook for the selected channel. With both Live switches armed, HTTP setup can create a channel webhook if none exists. Dispatch checks the current gates and falls back to a test receipt if the sender is missing or writes are disarmed. Manual posts and reminders record outcomes in `event_posts` and `event_reminders` after `webhook.delivery` finishes.
 
-Onboarding auto-role rules queue `onboarding.autorole.assign` jobs. They stay dry-run until global live mode, guild live mode, Discord token, and Manage Roles/role hierarchy checks are safe.
+Onboarding auto-role rules queue `onboarding.autorole.assign` jobs. Explicit test receipts finish as `dry_run`. A live assignment becomes `blocked` when the write mode, rule, token, Manage Roles permission or role hierarchy check fails.
 
 Event reminder API paths:
 
@@ -259,7 +274,7 @@ Host-side CLI and `cargo run -p tjarvisd` use `LIBRETRANSLATE_URL=http://127.0.0
 
 ## Webhooks
 
-Dry-run create/check/send requires the admin shared secret and records only PostgreSQL rows:
+Run the CLI examples against an isolated daemon started with `TJARVIS_WRITE_MODE=dry_run`. The CLI delegates create, check and send to the daemon. Setting the CLI process to Test does not disarm a separate daemon.
 
 ```bash
 cargo run -p tjarvisctl -- webhooks list --guild-id <guild>
@@ -273,7 +288,7 @@ cargo run -p tjarvisctl -- webhooks send \
   --content "hello from TJARVIS V3"
 ```
 
-The CLI create/check/send path calls the same protected local admin API as the owner console, so `TJARVIS_WRITE_MODE=dry_run` still records only dry-run rows and reports live-write blockers. Prefer `webhooks ensure` during live smoke: it reuses an existing active target-channel webhook in live mode, reuses the staged target-channel record in dry-run mode, and only creates when needed.
+`webhooks ensure` looks up the active channel webhook in Live mode. In Test mode it reuses the latest channel record of any status, including a disabled one. A reused record alone does not prove readiness.
 
 Equivalent raw HTTP:
 
@@ -281,18 +296,20 @@ Equivalent raw HTTP:
 curl -X POST http://127.0.0.1:8787/api/webhooks \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"guild_id":"<guild>","channel_id":"<channel>","name":"TJarvis"}'
+  --data '{"guild_id":"<guild>","channel_id":"<channel>","name":"TJarvis","dry_run":true}'
 
 curl -X POST http://127.0.0.1:8787/api/webhooks/<id>/check \
-  -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET"
+  -H "content-type: application/json" \
+  -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
+  --data '{"dry_run":true}'
 
 curl -X POST http://127.0.0.1:8787/api/webhooks/<id>/send \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"content":"hello from TJarvis"}'
+  --data '{"content":"hello from TJarvis","dry_run":true}'
 ```
 
-Live Discord webhook create/check/send is blocked unless `TJARVIS_WRITE_MODE=live`, `DISCORD_TOKEN`, and `TJARVIS_WEBHOOK_TOKEN_KEY` are configured.
+Live Discord webhook create, check and send require both Live switches, `DISCORD_TOKEN` and `TJARVIS_WEBHOOK_TOKEN_KEY`. The target channel must pass the cache and permission checks.
 
 Webhook delivery receipts can be inspected and queued for worker processing:
 
@@ -480,13 +497,13 @@ cargo run -p tjarvisctl -- translation live-smoke-observe \
 
 ## Scheduled Announcements
 
-Create a scheduled announcement with an RFC3339 `scheduled_for` timestamp:
+Use an isolated daemon in Test mode through dispatch. Choose a future RFC3339 `scheduled_for` timestamp.
 
 ```bash
 curl -X POST http://127.0.0.1:8787/api/scheduled-announcements \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"guild_id":"<guild>","channel_id":"<channel>","content":{"content":"Scheduled hello"},"scheduled_for":"2026-07-01T12:00:00Z"}'
+  --data '{"guild_id":"<guild>","channel_id":"<channel>","content":{"content":"Scheduled hello"},"scheduled_for":"2030-07-01T12:00:00Z","dry_run":true}'
 
 curl "http://127.0.0.1:8787/api/scheduled-announcements?guild_id=<guild>&limit=25"
 
@@ -497,48 +514,57 @@ The operator CLI can create and inspect the same rows:
 
 ```bash
 cargo run -p tjarvisctl -- jobs schedule-announcement \
+  --dry-run \
   --guild-id <guild> \
   --channel-id <channel> \
   --content "Scheduled hello" \
-  --scheduled-for 2026-07-01T12:00:00Z
+  --scheduled-for 2030-07-01T12:00:00Z
 
 cargo run -p tjarvisctl -- jobs scheduled-announcements --guild-id <guild> --limit 25
 ```
 
-`scheduled.announcement.dispatch` creates a `webhook_deliveries` receipt and then enqueues `webhook.delivery`. Without a `webhook_id`, or when Doctor live webhook blockers are present, the downstream delivery stays dry-run.
+`scheduled.announcement.dispatch` records the receipt and enqueues `webhook.delivery`. Omitting `webhook_id` lets the worker resolve the active channel webhook at dispatch. New one-off announcements and event reminders queued in Test mode stay in Test mode. Set `dry_run: true` on either HTTP request, or `--dry-run` on the CLI, to require Test even if the server is already Live. Check `job.payload.dry_run` in the create response. A false value still requires the current Live settings and all worker checks.
+
+Review existing jobs before switching to Live. Older jobs without a `dry_run` value and recurring series follow the gates at dispatch. Changing the global switch alone can restore an existing guild Live preference.
 
 ## Events
 
-Create a JSON or ICS source, preview a feed payload, ingest it, then dry-run an announcement:
+A new source starts paused. Preview is available without persistence. Enable the source before ingest. Polling the same nonempty external ID or ICS UID with the same start instant updates its occurrence without duplicating posts or RSVP links. Different start instants and ID-free entries remain separate. Include an explicit offset or UTC instant where a local time repeats at a daylight-saving transition.
+
+Use the following calls only against an isolated Test-mode instance. Replace the synthetic placeholders with fixture IDs.
 
 ```bash
 curl -X POST http://127.0.0.1:8787/api/events/sources \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"guild_id":"<guild>","source_kind":"json","name":"Main events"}'
+  --data '{"guild_id":"<guild>","source_kind":"json","name":"Main events","dry_run":true}'
 
-curl -X POST http://127.0.0.1:8787/api/events/sources/<id>/preview \
+curl -X POST "http://127.0.0.1:8787/api/events/sources/<id>/preview" \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"payload":"{\"events\":[{\"title\":\"Town Hall\",\"starts_at\":\"2026-07-01T12:00:00Z\"}]}"}'
+  --data '{"payload":"{\"events\":[{\"title\":\"Town Hall\",\"starts_at\":\"2099-07-01T12:00:00Z\"}]}"}'
 
-curl -X POST http://127.0.0.1:8787/api/events/sources/<id>/ingest \
+curl -X PATCH "http://127.0.0.1:8787/api/events/sources/<id>" \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"payload":"{\"events\":[{\"title\":\"Town Hall\",\"starts_at\":\"2026-07-01T12:00:00Z\"}]}"}'
+  --data '{"enabled":true}'
 
-curl -X POST http://127.0.0.1:8787/api/events/sources/<id>/enqueue-ingest \
+curl -X POST "http://127.0.0.1:8787/api/events/sources/<id>/ingest" \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"actor_user_id":"<admin-user>"}'
+  --data '{"payload":"{\"events\":[{\"title\":\"Town Hall\",\"starts_at\":\"2099-07-01T12:00:00Z\"}]}"}'
 
-curl -X POST http://127.0.0.1:8787/api/events/<event-id>/announce \
+curl -X POST "http://127.0.0.1:8787/api/events/<event-id>/announce" \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"channel_id":"<channel>"}'
+  --data '{"channel_id":"<channel>","dry_run":true}'
 ```
 
-`events.source.ingest` jobs read enabled source config from `payload`, `feed_payload`, `url`, or `feed_url`. Inline payloads are useful for dry-run verification; URL sources must use `http` or `https`.
+Queue one feed import through `POST /api/events/sources/{id}/enqueue-ingest` only after adding a feed to the source configuration. The `events.source.ingest` jobs read enabled source config from `payload`, `feed_payload`, `url`, or `feed_url`. Inline payloads are useful for dry-run verification. URL sources must use `http` or `https`.
+
+The legacy aliases `POST /api/events/schedule` and `POST /api/translation/mesh` accept the same bodies as `POST /api/scheduled-announcements` and `POST /api/translation/groups`, respectively. Supply the real channel, schedule and language fields those contracts require. Incomplete legacy bodies receive a client error.
+
+A series audit entry named `events.series.repair_required` means a legacy reservation may already have a scheduled post. Check that occurrence and the matching announcement before repairing the link or rescheduling. The worker leaves the ambiguous pair untouched and continues with other occurrences.
 
 ## Automod
 
@@ -686,7 +712,7 @@ curl http://127.0.0.1:8787/api/roles/panels/<id>/preview
 curl -X POST http://127.0.0.1:8787/api/roles/panels/<id>/publish \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{}'
+  --data '{"dry_run":true}'
 
 curl "http://127.0.0.1:8787/api/webhook-deliveries?guild_id=<guild>&limit=25" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET"
@@ -705,7 +731,7 @@ curl "http://127.0.0.1:8787/api/roles/reaction-role-assignments?guild_id=<guild>
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET"
 ```
 
-Role panel publishing queues a `roles` webhook delivery. It stays dry-run unless global live mode, guild live mode, an active channel webhook, Discord token, and webhook live gates are all clear. Live `sent` delivery materializes the Discord message id back into `role_panels.message_id` and enables the panel; dry-run, blocked, and failed deliveries do not fake a message id.
+Role panels start paused. Enable the panel explicitly before a live publish. The API and worker check the panel, guild, roles and webhooks modules, global and guild write modes, and the target channel. The worker skips a paused, removed or retargeted panel. A confirmed send records the message ID for that destination and leaves the operator's enabled setting alone. Changing channels clears the old message ID. A test request always stays in test mode.
 
 Enabled reaction-role bindings are matched from Discord reaction add/remove gateway events by guild, channel, message id, and emoji. They queue `roles.reaction.assign` jobs with durable `reaction_role_assignments` receipts. The worker does not mutate Discord roles unless global live mode, guild live mode, bot token, Manage Roles permission, and role hierarchy checks are all clear. Explicit dry-run receipts become `dry_run`; unsafe live-intended receipts become `blocked`.
 
@@ -781,6 +807,8 @@ curl -X POST http://127.0.0.1:8787/api/forms/<id>/submit \
 ```
 
 ## Polls And Giveaways
+
+Creating a poll or giveaway can publish immediately. Use an isolated Test-mode daemon for all the examples here.
 
 Create a poll, publish a dry-run receipt, cast a vote, load results, and close it:
 
@@ -933,10 +961,12 @@ curl -X PATCH http://127.0.0.1:8787/api/music/tracks/<id> \
 
 ## Backups
 
+In `discord_rbac`, instance-wide backup actions and listings require the owner. Use a full path from the CLI's configured backup directory for a CLI check. For an HTTP check, use a filename from the daemon's list. The container uses `/app/backups`.
+
 ```bash
 cargo run -p tjarvisctl -- backup create
 cargo run -p tjarvisctl -- backup list
-cargo run -p tjarvisctl -- backup verify --file /home/terry/tjarvis-v3-rust/backups/<file>.dump
+cargo run -p tjarvisctl -- backup verify --file "$TJARVIS_BACKUP_DIR/<file>.dump"
 
 curl http://127.0.0.1:8787/api/backups
 
@@ -948,10 +978,10 @@ curl -X POST http://127.0.0.1:8787/api/backups \
 curl -X POST http://127.0.0.1:8787/api/backups/verify \
   -H "content-type: application/json" \
   -H "x-tjarvis-admin-secret: $TJARVIS_ADMIN_SHARED_SECRET" \
-  --data '{"file":"/home/terry/tjarvis-v3-rust/backups/<file>.dump"}'
+  --data '{"file":"<file>.dump"}'
 ```
 
-Restore refuses to run when `TJARVIS_ENV=production`.
+Restore requires an explicit disposable destination, `TJARVIS_ENV=test` or `development`, and `--confirm-database` matching its exact database name. See [backup and restore](BACKUP_RESTORE.md) before attempting a drill.
 
 `POST /api/backups` enqueues a `backup.create` job. `tjarvisd` consumes queued jobs from PostgreSQL and writes attempt/success/failure state back to `jobs` and `job_attempts`.
 

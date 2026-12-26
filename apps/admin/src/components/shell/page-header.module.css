@@ -60,9 +60,8 @@
   .actions {
     justify-content: flex-start;
   }
-}
 
-@media (max-width: 560px) {
+  /* The mobile app bar owns the account menu through 900px. */
   .actions [data-slot="dropdown-menu-trigger"] {
     display: none;
   }

@@ -139,26 +139,6 @@ export function statusClass(state: ReadinessState) {
   }
 }
 
-export function statusScore(state: ReadinessState) {
-  return {
-    live: 100,
-    active: 100,
-    ready: 100,
-    connected: 100,
-    test: 72,
-    "test-mode": 72,
-    watch: 62,
-    warning: 62,
-    planning: 25,
-    "needs-proof": 48,
-    paused: 30,
-    session: 0,
-    "rust-data": 100,
-    failed: 0,
-    blocked: 10,
-  }[state];
-}
-
 export function toReadiness(state: SignalState): ReadinessState {
   if (state === "ok") return "ready";
   if (state === "warn") return "warning";

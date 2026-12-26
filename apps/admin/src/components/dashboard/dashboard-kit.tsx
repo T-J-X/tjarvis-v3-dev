@@ -65,7 +65,7 @@ export function OverviewHero({
   summary: string;
   modeLabel: string;
   modeState: ReadinessState;
-  score: number;
+  score: number | null;
   metrics: MetricTileItem[];
   primaryAction: { label: string; href: string };
   secondaryActions?: Array<{ label: string; href: string }>;
@@ -89,10 +89,10 @@ export function OverviewHero({
       </div>
       <aside className={styles.heroSummary} aria-label="TJARVIS readiness">
         <div className={styles.heroStatus}>
-          <span>Workflow readiness</span>
-          <strong>{score}%</strong>
-          <Progress value={score} />
-          <small>Real TJARVIS module and proof state, not placeholder analytics.</small>
+          <span>Launch checks passed</span>
+          <strong>{score === null ? "—" : `${score}%`}</strong>
+          <Progress value={score} aria-label="Launch checks passed" />
+          <small>{score === null ? "Launch checks are unavailable." : "Counts show passed checks out of those reported by Rust."}</small>
         </div>
         <div className={styles.metricGrid}>
           {metrics.map((metric) => (
@@ -280,7 +280,7 @@ export function LiveDiscordCard({
   title: string;
   detail: string;
   state: ReadinessState;
-  indicators: Array<{ label: string; state: ReadinessState }>;
+  indicators: Array<{ id: string; label: string; state: ReadinessState }>;
 }) {
   return (
     <section className={styles.liveCard}>
@@ -289,10 +289,10 @@ export function LiveDiscordCard({
         <StatusPill state={state}>{statusLabel(state)}</StatusPill>
       </div>
       <p>{detail}</p>
-      <div className={styles.liveIndicators}>
+      <div className={styles.liveIndicators} role="list" aria-label={`${title} checks`}>
         {indicators.map((item) => (
-          <span className={statusClass(item.state)} key={item.label}>
-            <i aria-hidden="true" />
+          <span role="listitem" key={item.id}>
+            <i className={cn("status-icon", statusClass(item.state))} aria-hidden="true" />
             {item.label}
           </span>
         ))}

@@ -126,8 +126,14 @@ impl RuleConfig {
         config.escalation_level = value
             .get("escalation_level")
             .or_else(|| value.get("level"))
-            .and_then(Value::as_i64)
-            .map(|value| value as i32);
+            .filter(|level| !level.is_null())
+            .map(|level| {
+                level
+                    .as_i64()
+                    .and_then(|level| i32::try_from(level).ok())
+                    .context("escalation level must be a 32-bit integer")
+            })
+            .transpose()?;
         Ok(config)
     }
 
@@ -199,41 +205,30 @@ pub fn evaluate_rule(
 }
 
 fn timeout_seconds_from_json(value: &Value) -> Result<Option<i64>> {
-    let seconds = value
-        .get("timeout_seconds")
-        .or_else(|| value.get("duration_seconds"))
-        .and_then(json_i64)
-        .or_else(|| {
-            value
-                .get("timeout_minutes")
-                .or_else(|| value.get("duration_minutes"))
-                .and_then(json_i64)
-                .map(|minutes| minutes * 60)
-        })
-        .or_else(|| {
-            value
-                .get("timeout_hours")
-                .or_else(|| value.get("duration_hours"))
-                .and_then(json_i64)
-                .map(|hours| hours * 3600)
-        });
-    let Some(seconds) = seconds else {
-        return Ok(None);
-    };
-    if seconds <= 0 {
-        bail!("timeout duration must be greater than zero seconds");
+    for (field, multiplier) in [
+        ("timeout_seconds", 1),
+        ("duration_seconds", 1),
+        ("timeout_minutes", 60),
+        ("duration_minutes", 60),
+        ("timeout_hours", 3600),
+        ("duration_hours", 3600),
+    ] {
+        let Some(duration) = value.get(field).filter(|value| !value.is_null()) else {
+            continue;
+        };
+        let seconds = duration
+            .as_i64()
+            .and_then(|duration| duration.checked_mul(multiplier))
+            .with_context(|| format!("{field} must be an integer within the timeout range"))?;
+        if seconds <= 0 {
+            bail!("timeout duration must be greater than zero seconds");
+        }
+        if seconds > 28 * 24 * 60 * 60 {
+            bail!("timeout duration cannot exceed 28 days");
+        }
+        return Ok(Some(seconds));
     }
-    let max_seconds = 28 * 24 * 60 * 60;
-    if seconds > max_seconds {
-        bail!("timeout duration cannot exceed 28 days");
-    }
-    Ok(Some(seconds))
-}
-
-fn json_i64(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .or_else(|| value.as_u64().map(|value| value as i64))
+    Ok(None)
 }
 
 pub fn evaluate_rules(
@@ -390,6 +385,20 @@ mod tests {
         .unwrap_err();
 
         assert!(error.to_string().contains("greater than zero"));
+    }
+
+    #[test]
+    fn numeric_rule_fields_reject_overflow_before_planning() {
+        for input in [
+            serde_json::json!({"duration_hours": i64::MAX}),
+            serde_json::json!({"timeout_minutes": i64::MIN}),
+            serde_json::json!({"timeout_seconds": u64::MAX}),
+            serde_json::json!({"escalation_level": i64::MAX}),
+        ] {
+            assert!(RuleConfig::from_json(input).is_err());
+        }
+        let config = RuleConfig::from_json(serde_json::json!({"timeout_hours": 672})).unwrap();
+        assert_eq!(config.timeout_seconds, Some(28 * 24 * 60 * 60));
     }
 
     #[test]

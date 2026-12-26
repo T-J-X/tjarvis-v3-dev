@@ -15,7 +15,17 @@ import {
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToastBridge } from "@/components/shared/toast-bridge";
+import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordRoleRecord,
+  discordRolesQuery,
+  type DiscordChannelRecord,
+  isMessageChannel,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -38,31 +48,10 @@ import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
+import { moduleReceiptsQuery, receiptState, selectedChannel, selectedRole } from "./workbench-data";
+import { hasId, postingIntent, validPostingMode } from "./posting-intent";
+import actionTable from "./posting-actions.module.css";
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  last_error: string | null;
-};
-
-type DiscordRoleRecord = {
-  role_id: string;
-  name: string | null;
-  position: number | null;
-  is_deleted: boolean;
-};
 
 type RolePanelRecord = {
   id: string;
@@ -120,15 +109,6 @@ type ReactionRoleAssignmentRecord = {
   created_at: string;
 };
 
-type WebhookDeliveryRecord = {
-  id?: string;
-  channel_id?: string | null;
-  module_key?: string;
-  status?: string;
-  dry_run?: boolean;
-  created_at?: string;
-};
-
 type RolePanelsPayload = {
   panels?: RolePanelView[];
 };
@@ -139,18 +119,6 @@ type ReactionRolesPayload = {
 
 type ReactionAssignmentsPayload = {
   assignments?: ReactionRoleAssignmentRecord[];
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
-};
-
-type DiscordRolesPayload = {
-  roles?: DiscordRoleRecord[];
-};
-
-type WebhookDeliveriesPayload = {
-  deliveries?: WebhookDeliveryRecord[];
 };
 
 type RolePanelPreviewPayload = {
@@ -168,6 +136,7 @@ type RolePanelPublishPayload = {
     content?: string;
   };
   delivery_id?: string;
+  delivery_job_id?: string | null;
   dry_run?: boolean;
   operation?: string;
   webhook_id?: string | null;
@@ -188,7 +157,8 @@ export function RolesWorkbench({
 }) {
   const queryClient = useQueryClient();
   const data = useRolesData(overview.guildId);
-  const canWrite = session.authenticated;
+  const publishing = usePublishingStatus();
+  const { canWrite, live } = postingIntent(overview, session, publishing.state, useApiHealth().mode?.guildId);
   const [selectedPanelId, setSelectedPanelId] = useState("");
   const [panelTitle, setPanelTitle] = useState("Choose your roles");
   const [panelEnabled, setPanelEnabled] = useState(false);
@@ -208,10 +178,24 @@ export function RolesWorkbench({
     ? data.panels.find((view) => view.panel.id === selectedPanelId) ?? null
     : null;
   const preferredChannelId = preferredRoleChannelId(data.channelOptions);
-  const effectivePanelChannelId = safeChannelId(panelChannelId, data.channelOptions, preferredChannelId);
-  const effectiveReactionChannelId = safeChannelId(reactionChannelId, data.channelOptions, preferredChannelId);
-  const effectiveOptionRoleId = safeRoleId(optionRoleId, data.roleOptions, data.roleOptions[0]?.role_id ?? "");
-  const effectiveReactionRoleId = safeRoleId(reactionRoleId, data.roleOptions, effectiveOptionRoleId);
+  const effectivePanelChannelId = selectedChannel(panelChannelId, data.channelOptions, selectedPanelId ? "" : preferredChannelId);
+  const panelUnavailable = !!selectedPanelId && !activePanel;
+  const channelUnavailable = !!panelChannelId && !effectivePanelChannelId;
+  const effectiveReactionChannelId = selectedChannel(reactionChannelId, data.channelOptions, preferredChannelId);
+  const effectiveOptionRoleId = selectedRole(optionRoleId, data.roleOptions, data.roleOptions[0]?.role_id ?? "");
+  const effectiveReactionRoleId = selectedRole(reactionRoleId, data.roleOptions, effectiveOptionRoleId);
+  function canPublishPanel(view: RolePanelView) {
+    const savedChannel = selectedChannel(view.panel.channel_id ?? "", data.channelOptions);
+    return view.panel.guild_id === overview.guildId && !!savedChannel && view.options.length > 0
+      && (view.panel.id !== selectedPanelId || savedChannel === effectivePanelChannelId);
+  }
+
+  function livePanel(view: RolePanelView) {
+    return live && canPublishPanel(view) && view.panel.enabled
+      && (view.panel.id !== selectedPanelId || panelEnabled)
+      && view.options.every((option) => selectedRole(option.role_id, data.roleOptions));
+  }
+
   const draftOptions = activePanel?.options.length
     ? activePanel.options
     : [
@@ -235,18 +219,19 @@ export function RolesWorkbench({
   async function refreshRoles() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["roles-workbench"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
   function report<T>(title: string, result: ApiResult<T>, successDetail: (payload: T | null) => string) {
+    const detail = result.ok ? successDetail(result.payload) : result.error ?? `Rust returned HTTP ${result.status}.`;
     setNotice({
       state: result.ok ? "ready" : result.status === 401 || result.status === 403 ? "needs-proof" : "blocked",
       title: result.ok ? title : `${title} failed`,
-      detail: result.ok ? successDetail(result.payload) : result.error ?? `Rust returned HTTP ${result.status}.`,
+      detail,
     });
     if (result.ok) {
-      ToastBridge.success(title, { description: successDetail(result.payload) });
+      ToastBridge.success(title, { description: detail });
     } else {
       ToastBridge.error(title, { description: result.error ?? `Action failed (HTTP ${result.status})` });
     }
@@ -285,13 +270,13 @@ export function RolesWorkbench({
         ...actorPayload(),
       };
       if (activePanel) {
-        return requestRolesApi<RolePanelRecord>(`roles/panels/${encodeURIComponent(activePanel.panel.id)}`, {
+        return fetchAdminApi<RolePanelRecord>(`roles/panels/${encodeURIComponent(activePanel.panel.id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
       }
-      return requestRolesApi<RolePanelRecord>("roles/panels", {
+      return fetchAdminApi<RolePanelRecord>("roles/panels", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -315,7 +300,7 @@ export function RolesWorkbench({
 
   const togglePanel = useMutation({
     mutationFn: ({ panel, enabled }: { panel: RolePanelRecord; enabled: boolean }) =>
-      requestRolesApi<RolePanelRecord>(`roles/panels/${encodeURIComponent(panel.id)}`, {
+      fetchAdminApi<RolePanelRecord>(`roles/panels/${encodeURIComponent(panel.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -338,7 +323,7 @@ export function RolesWorkbench({
 
   const addOption = useMutation({
     mutationFn: (panelId: string) =>
-      requestRolesApi<RolePanelOptionRecord>(`roles/panels/${encodeURIComponent(panelId)}/options`, {
+      fetchAdminApi<RolePanelOptionRecord>(`roles/panels/${encodeURIComponent(panelId)}/options`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -361,7 +346,7 @@ export function RolesWorkbench({
 
   const previewPanel = useMutation({
     mutationFn: (panelId: string) =>
-      requestRolesApi<RolePanelPreviewPayload>(`roles/panels/${encodeURIComponent(panelId)}/preview`, {
+      fetchAdminApi<RolePanelPreviewPayload>(`roles/panels/${encodeURIComponent(panelId)}/preview`, {
         method: "GET",
       }),
     onSuccess: (result) => {
@@ -375,12 +360,16 @@ export function RolesWorkbench({
   });
 
   const publishPanel = useMutation({
-    mutationFn: (panelId: string) =>
-      requestRolesApi<RolePanelPublishPayload>(`roles/panels/${encodeURIComponent(panelId)}/publish`, {
+    mutationFn: ({ panel, dryRun }: { panel: RolePanelRecord; dryRun: boolean }) =>
+      fetchAdminApi<RolePanelPublishPayload>(`roles/panels/${encodeURIComponent(panel.id)}/publish`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(actorPayload()),
-      }),
+        body: JSON.stringify({ ...actorPayload(), dry_run: dryRun }),
+      }, (receipt) => validPostingMode(dryRun, receipt)
+        && receipt.panel?.id === panel.id && receipt.panel.guild_id === panel.guild_id
+        && receipt.panel.channel_id === panel.channel_id
+        && hasId(receipt.delivery_id) && hasId(receipt.delivery_job_id)
+        && (receipt.dry_run ? receipt.webhook_id == null : receipt.panel.enabled && hasId(receipt.webhook_id))),
     onSuccess: async (result) => {
       report("Panel publish queued", result, (payload) => {
         if (payload?.preview?.content) {
@@ -397,7 +386,7 @@ export function RolesWorkbench({
 
   const createReactionRole = useMutation({
     mutationFn: () =>
-      requestRolesApi<ReactionRoleRecord>("roles/reaction-roles", {
+      fetchAdminApi<ReactionRoleRecord>("roles/reaction-roles", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -421,7 +410,7 @@ export function RolesWorkbench({
 
   const toggleReactionRole = useMutation({
     mutationFn: ({ role, enabled }: { role: ReactionRoleRecord; enabled: boolean }) =>
-      requestRolesApi<ReactionRoleRecord>(`roles/reaction-roles/${encodeURIComponent(role.id)}`, {
+      fetchAdminApi<ReactionRoleRecord>(`roles/reaction-roles/${encodeURIComponent(role.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -451,7 +440,7 @@ export function RolesWorkbench({
 
   return (
     <div className={cn(styles.workbench, styles.rolesWorkbench)} data-testid="roles-workbench">
-      <section className={styles.livePanel}>
+      <section className={cn(styles.livePanel, actionTable.region)}>
         <div className={styles.panelHead}>
           <div>
             <p className="context-label">Roles Studio</p>
@@ -471,7 +460,7 @@ export function RolesWorkbench({
           steps={[
             { label: "Configure", detail: "Panel and channel", state: panelTitle.trim() ? "ready" : "watch" },
             { label: "Preview", detail: "Role rows", state: draftOptions.length > 0 ? "ready" : "watch" },
-            { label: "Send test", detail: "Discord preview", state: activePanel ? "ready" : "needs-proof" },
+            { label: activePanel && livePanel(activePanel) ? "Publish live" : "Test panel", detail: publishing.label, state: publishing.state },
             { label: "Proof", detail: "Binding receipt", state: data.reactionRoles.length > 0 ? "ready" : "watch" },
             { label: "Set live", detail: "Explicit enable", state: panelEnabled ? "ready" : "needs-proof" },
           ]}
@@ -495,6 +484,13 @@ export function RolesWorkbench({
             <Field>
               <FieldLabel>Publish channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectivePanelChannelId} onValueChange={setPanelChannelId} />
+              {panelUnavailable ? (
+                <FieldDescription>The saved panel is unavailable. Reload the panel list before editing.</FieldDescription>
+              ) : channelUnavailable ? (
+                <FieldDescription>The selected channel is unavailable. Sync channels or choose another before saving.</FieldDescription>
+              ) : activePanel && effectivePanelChannelId && activePanel.panel.channel_id !== effectivePanelChannelId ? (
+                <FieldDescription>Save the new channel before publishing.</FieldDescription>
+              ) : null}
             </Field>
             <Field>
               <FieldLabel>Status</FieldLabel>
@@ -514,7 +510,7 @@ export function RolesWorkbench({
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
-            <Button type="button" disabled={!canWrite || busy || !panelTitle.trim()} onClick={() => savePanel.mutate()}>
+            <Button type="button" disabled={!canWrite || busy || panelUnavailable || channelUnavailable || !panelTitle.trim()} onClick={() => savePanel.mutate()}>
               {activePanel ? <SaveIcon data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
               {activePanel ? "Save panel" : "Create panel"}
             </Button>
@@ -532,17 +528,17 @@ export function RolesWorkbench({
             </Button>
             <Button
               type="button"
-              disabled={!canWrite || busy || !activePanel || activePanel.options.length === 0 || !activePanel.panel.channel_id}
-              onClick={() => activePanel && publishPanel.mutate(activePanel.panel.id)}
+              disabled={!canWrite || busy || !activePanel || !canPublishPanel(activePanel)}
+              onClick={() => activePanel && publishPanel.mutate({ panel: activePanel.panel, dryRun: !livePanel(activePanel) })}
             >
               <SendIcon data-icon="inline-start" />
-              Publish panel
+              {activePanel && livePanel(activePanel) ? "Publish panel live" : "Test panel"}
             </Button>
           </div>
         </FieldSet>
 
         {data.panels.length > 0 ? (
-          <Table className={styles.sourceTable}>
+          <Table className={cn(styles.sourceTable, actionTable.table)}>
             <TableHeader>
               <TableRow>
                 <TableHead>Panel</TableHead>
@@ -562,7 +558,10 @@ export function RolesWorkbench({
                     </button>
                   </TableCell>
                   <TableCell>{view.panel.channel_id ? channelLabelById(data.channels, view.panel.channel_id) : "No channel"}</TableCell>
-                  <TableCell>{view.options.length}</TableCell>
+                  <TableCell>
+                    <span className={actionTable.optionLabel} aria-hidden="true">Options </span>
+                    {view.options.length}
+                  </TableCell>
                   <TableCell>
                     <StatusPill state={view.panel.enabled ? "ready" : "test-mode"}>{view.panel.enabled ? "Enabled" : "Test mode"}</StatusPill>
                   </TableCell>
@@ -572,9 +571,9 @@ export function RolesWorkbench({
                         {view.panel.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
                         {view.panel.enabled ? "Pause" : "Enable"}
                       </Button>
-                      <Button type="button" size="sm" disabled={!canWrite || busy || view.options.length === 0 || !view.panel.channel_id} onClick={() => publishPanel.mutate(view.panel.id)}>
+                      <Button type="button" size="sm" disabled={!canWrite || busy || !canPublishPanel(view)} onClick={() => publishPanel.mutate({ panel: view.panel, dryRun: !livePanel(view) })}>
                         <SendIcon data-icon="inline-start" />
-                        Publish
+                        {livePanel(view) ? "Publish live" : "Test panel"}
                       </Button>
                     </div>
                   </TableCell>
@@ -621,7 +620,7 @@ export function RolesWorkbench({
             { label: "Options attached", detail: `${draftOptions.length} row(s)`, state: draftOptions.length > 0 ? "ready" : "watch" },
             { label: "Preview rendered", detail: serverPreview ? "Rust preview" : "Owner preview", state: previewContent ? "ready" : "watch" },
             { label: "Reaction bound", detail: `${data.reactionRoles.length} binding(s)`, state: data.reactionRoles.length > 0 ? "ready" : "watch" },
-            { label: "Published", detail: panelEnabled ? "Enabled" : "Test mode", state: panelEnabled ? "ready" : "needs-proof" },
+            { label: "Publishing", detail: activePanel && livePanel(activePanel) ? "Live Discord" : "Test mode", state: activePanel && livePanel(activePanel) ? "live" : "test-mode" },
           ]}
         />
 
@@ -632,6 +631,9 @@ export function RolesWorkbench({
             <Field>
               <FieldLabel>Role</FieldLabel>
               <RoleSelect roles={data.roleOptions} value={effectiveOptionRoleId} onValueChange={setOptionRoleId} />
+              {optionRoleId && !effectiveOptionRoleId && (
+                <FieldDescription>The selected role is unavailable. Sync roles or choose another.</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel htmlFor="roles-option-label">Label</FieldLabel>
@@ -668,10 +670,16 @@ export function RolesWorkbench({
             <Field>
               <FieldLabel>Message channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectiveReactionChannelId} onValueChange={setReactionChannelId} />
+              {reactionChannelId && !effectiveReactionChannelId && (
+                <FieldDescription>The selected channel is unavailable. Sync channels or choose another.</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel>Role</FieldLabel>
               <RoleSelect roles={data.roleOptions} value={effectiveReactionRoleId} onValueChange={setReactionRoleId} />
+              {reactionRoleId && !effectiveReactionRoleId && (
+                <FieldDescription>The selected role is unavailable. Sync roles or choose another.</FieldDescription>
+              )}
             </Field>
             <Field>
               <FieldLabel htmlFor="roles-reaction-message">Message id</FieldLabel>
@@ -817,8 +825,8 @@ export function RolesProof({
   session: AdminSession;
 }) {
   const data = useRolesData(overview.guildId);
-  const latestAssignment = data.assignments[0];
-  const latestDelivery = data.deliveries[0];
+  const latestAssignment = data.assignments.find((row) => row.guild_id === overview.guildId);
+  const latestDelivery = data.receipts?.latest;
   const rows = [
     {
       label: "Admin session",
@@ -836,13 +844,18 @@ export function RolesProof({
       state: data.reactionsState,
     },
     {
-      label: "Latest role proof",
-      detail: latestAssignment?.id
+      label: "Latest role assignment",
+      detail: latestAssignment
         ? `${latestAssignment.action} ${recordStatusLabel(latestAssignment.status)} for ${roleLabelById(data.roles, latestAssignment.role_id)}.`
-        : latestDelivery?.id
-          ? `${recordStatusLabel(latestDelivery.status ?? "queued")} panel publish ${shortId(latestDelivery.id)}.`
-          : "Publish a panel or use a reaction binding to create proof.",
-      state: latestAssignment || latestDelivery ? "ready" : "watch",
+        : "No reaction role assignment is visible yet.",
+      state: receiptState(latestAssignment),
+    },
+    {
+      label: "Latest panel delivery",
+      detail: latestDelivery
+        ? `${recordStatusLabel(latestDelivery.status)} panel publish ${shortId(latestDelivery.id)}.`
+        : data.receipts?.error ?? "Publish a panel to record a delivery receipt.",
+      state: data.receipts?.state ?? "watch",
     },
   ] as const;
 
@@ -947,12 +960,15 @@ function RoleSelect({
 
 function useRolesData(guildId: string) {
   const guild = encodeURIComponent(guildId);
-  const panelsQuery = useRolesQuery<RolePanelsPayload>(`roles/panels?guild_id=${guild}`);
+  const panelsQuery = useRolesQuery<RolePanelsPayload>(`roles/panels?guild_id=${guild}`, (payload) =>
+    Array.isArray(payload.panels) && payload.panels.every((view) => view?.panel?.guild_id === guildId
+      && hasId(view.panel.id) && typeof view.panel.enabled === "boolean" && Array.isArray(view.options)
+      && view.options.every((option) => option?.role_panel_id === view.panel.id && hasId(option.role_id))));
   const reactionRolesQuery = useRolesQuery<ReactionRolesPayload>(`roles/reaction-roles?guild_id=${guild}`);
   const assignmentsQuery = useRolesQuery<ReactionAssignmentsPayload>(`roles/reaction-role-assignments?guild_id=${guild}&limit=10`);
-  const channelsQuery = useRolesQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const rolesQuery = useRolesQuery<DiscordRolesPayload>(`discord/guilds/${guild}/roles`);
-  const deliveriesQuery = useRolesQuery<WebhookDeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&module_key=roles&limit=10`);
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const rolesQuery = useQuery(discordRolesQuery(guildId));
+  const deliveriesQuery = useQuery(moduleReceiptsQuery(guildId, "roles"));
 
   const panels = useMemo(
     () => (panelsQuery.data?.ok ? panelsQuery.data.payload?.panels ?? [] : []),
@@ -974,23 +990,19 @@ function useRolesData(guildId: string) {
     () => (rolesQuery.data?.ok ? rolesQuery.data.payload?.roles ?? [] : []),
     [rolesQuery.data]
   );
-  const deliveries = useMemo(
-    () => (deliveriesQuery.data?.ok ? deliveriesQuery.data.payload?.deliveries ?? [] : []),
-    [deliveriesQuery.data]
-  );
   const channelOptions = useMemo(
     () =>
       channels
-        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .filter(isMessageChannel)
         .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
     [channels]
   );
   const roleOptions = useMemo(
     () =>
       roles
-        .filter((role) => !role.is_deleted && role.name !== "@everyone")
+        .filter((role) => !role.is_deleted && role.name !== "@everyone" && role.role_id !== guildId)
         .sort((left, right) => (right.position ?? 0) - (left.position ?? 0)),
-    [roles]
+    [roles, guildId]
   );
   const optionCount = useMemo(() => panels.reduce((count, view) => count + view.options.length, 0), [panels]);
 
@@ -1000,7 +1012,7 @@ function useRolesData(guildId: string) {
     assignments,
     channels,
     roles,
-    deliveries,
+    receipts: deliveriesQuery.data,
     channelOptions,
     roleOptions,
     optionCount,
@@ -1014,7 +1026,6 @@ function useRolesData(guildId: string) {
     panelsState: stateFromResult(panelsQuery.data, panelsQuery.isFetching),
     reactionsState: stateFromResult(reactionRolesQuery.data, reactionRolesQuery.isFetching),
     assignmentsState: stateFromResult(assignmentsQuery.data, assignmentsQuery.isFetching),
-    deliveriesState: stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
     panelsLabel: labelFromResult(panelsQuery.data, panelsQuery.isFetching),
     panelsDetail: panelsQuery.data?.ok
       ? `${panels.length} role panel record(s) loaded from Rust.`
@@ -1025,43 +1036,13 @@ function useRolesData(guildId: string) {
   };
 }
 
-function useRolesQuery<T>(path: string) {
+function useRolesQuery<T>(path: string, validate?: (payload: T) => boolean) {
   return useQuery({
     queryKey: ["roles-workbench", path],
-    queryFn: () => fetchRolesApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path, undefined, validate),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchRolesApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestRolesApi<T>(path, { method: "GET" });
-}
-
-async function requestRolesApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function stateFromResult(result: ApiResult<unknown> | undefined, isFetching: boolean): ReadinessState {
@@ -1101,7 +1082,7 @@ function protectedDetail(result: ApiResult<unknown> | undefined, fallback: strin
     return fallback;
   }
   if (result.status === 401 || result.status === 403) {
-    return "Discord owner session is required.";
+    return result.status === 401 ? "Sign in to manage this server." : "This session does not have access to that resource.";
   }
   return result.error ?? `Rust returned HTTP ${result.status}.`;
 }
@@ -1141,20 +1122,6 @@ function preferredRoleChannelId(channels: DiscordChannelRecord[]) {
     channels[0]?.channel_id ??
     ""
   );
-}
-
-function safeChannelId(value: string, channels: DiscordChannelRecord[], fallback: string) {
-  if (channels.some((channel) => channel.channel_id === value)) {
-    return value;
-  }
-  return fallback;
-}
-
-function safeRoleId(value: string, roles: DiscordRoleRecord[], fallback: string) {
-  if (roles.some((role) => role.role_id === value)) {
-    return value;
-  }
-  return fallback;
 }
 
 function channelLabel(channel: DiscordChannelRecord) {

@@ -7,8 +7,10 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { taskFlows, type OwnerTask, type TaskFlow, type TaskFlowId } from "@/components/data/modules-data";
-import { ownerTasksForFlow, readinessPercent } from "@/components/data/route-helpers";
-import { StatusPill, statusClass, statusLabel } from "@/components/shared/status";
+import { ownerTasksForFlow } from "@/components/data/route-helpers";
+import { StatusPill, statusClass, toReadiness } from "@/components/shared/status";
+import { usePublishingStatus } from "@/components/shared/api-health-provider";
+import { flowChecks, routeCheck } from "./overview-readiness";
 import { cn } from "@/lib/utils";
 
 export function FlowTabsShowcase({
@@ -38,6 +40,8 @@ export function FlowTabsShowcase({
 
 export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminOverview }) {
   const tasks = ownerTasksForFlow(flow);
+  const publishing = usePublishingStatus();
+  const checks = flowChecks(overview, tasks.map((task) => task.href));
   return (
     <section className="flow-panel">
       <Card className="flow-summary-card">
@@ -55,40 +59,45 @@ export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminO
         </CardHeader>
         <CardContent>
           <div className="flow-readiness">
-            <Progress value={readinessPercent(tasks)} />
-            <span>{readinessPercent(tasks)}% ready across this flow</span>
+            {checks.total ? (
+              <>
+                <Progress aria-label="Flow checks passed" value={Math.round(100 * checks.passed / checks.total)} />
+                <span>{checks.passed} of {checks.total} reported checks passed</span>
+              </>
+            ) : <span>No checks reported for this flow.</span>}
           </div>
           <div className="flow-proof-strip">
             <span>
-              <b>{overview.writeMode === "live" ? "Armed" : "Protected"}</b>
+              <b>{publishing.label}</b>
               <small>posting mode</small>
             </span>
             <span>
-              <b>{tasks.filter((task) => task.status === "blocked").length}</b>
+              <b>{checks.total ? checks.blocked : "—"}</b>
               <small>blocked</small>
             </span>
             <span>
-              <b>{tasks.filter((task) => task.status === "needs-proof").length}</b>
-              <small>need proof</small>
+              <b>{checks.total ? checks.review : "—"}</b>
+              <small>review</small>
             </span>
           </div>
         </CardContent>
       </Card>
       <div className="flow-task-list">
         {tasks.map((task) => (
-          <TaskRowCard key={task.id} task={task} />
+          <TaskRowCard key={task.id} task={task} check={routeCheck(overview, task.href)} />
         ))}
       </div>
     </section>
   );
 }
 
-export function TaskRowCard({ task, compact = false }: { task: OwnerTask; compact?: boolean }) {
+function TaskRowCard({ task, check }: { task: OwnerTask; check: ReturnType<typeof routeCheck> }) {
   const Icon = task.icon;
+  const status = check ? toReadiness(check.state) : "planning";
   return (
-    <Card className={cn("task-row-card", compact && "is-compact")} size="sm">
+    <Card className="task-row-card" size="sm">
       <CardHeader>
-        <span className={cn("module-icon", statusClass(task.status))}>
+        <span className={cn("module-icon", statusClass(status))}>
           <Icon />
         </span>
         <div>
@@ -96,11 +105,11 @@ export function TaskRowCard({ task, compact = false }: { task: OwnerTask; compac
           <CardDescription>{task.description}</CardDescription>
         </div>
         <CardAction>
-          <StatusPill state={task.status}>{statusLabel(task.status)}</StatusPill>
+          <StatusPill state={status} title={check?.detail}>{check?.label ?? "No check"}</StatusPill>
         </CardAction>
       </CardHeader>
       <CardFooter>
-        <Button asChild variant={task.status === "blocked" ? "outline" : "default"} size="sm">
+        <Button asChild variant={check?.state === "blocked" ? "outline" : "default"} size="sm">
           <Link href={task.href}>
             Open
             <ArrowRightIcon data-icon="inline-end" />

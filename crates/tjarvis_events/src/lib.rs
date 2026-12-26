@@ -1,6 +1,8 @@
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono_tz::Tz;
 use ical::parser::ical::component::IcalEvent;
+use ical::property::Property;
 use ical::IcalParser;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,10 +52,21 @@ pub struct EventAnnouncementPreview {
 }
 
 pub fn parse_events(kind: EventSourceKind, payload: &str) -> Result<Vec<NormalizedEvent>> {
-    match kind {
+    let mut events = match kind {
         EventSourceKind::Json => parse_json_events(payload),
         EventSourceKind::Ics => parse_ics_events(payload),
+    }?;
+    for event in &mut events {
+        if event.ends_at.is_some_and(|end| end <= event.starts_at) {
+            bail!("event end time must be after its start time");
+        }
+        // Both ingestion paths persist metadata and reconstruct the announcement
+        // from metadata.url. Keep the normalized link identical to the preview.
+        if let Some(url) = &event.url {
+            event.metadata["url"] = Value::String(url.clone());
+        }
     }
+    Ok(events)
 }
 
 pub fn announcement_preview(event: &NormalizedEvent) -> EventAnnouncementPreview {
@@ -141,10 +154,10 @@ fn parse_ics_events(payload: &str) -> Result<Vec<NormalizedEvent>> {
 
 fn normalize_ics_event(event: &IcalEvent) -> Result<NormalizedEvent> {
     let title = ics_value(event, "SUMMARY").context("ICS event is missing SUMMARY")?;
-    let starts_at = ics_value(event, "DTSTART").context("ICS event is missing DTSTART")?;
-    let starts_at = parse_ics_datetime(&starts_at)?;
-    let ends_at = ics_value(event, "DTEND")
-        .map(|value| parse_ics_datetime(&value))
+    let starts_at = ics_property(event, "DTSTART").context("ICS event is missing DTSTART")?;
+    let starts_at = parse_ics_datetime(starts_at)?;
+    let ends_at = ics_property(event, "DTEND")
+        .map(parse_ics_datetime)
         .transpose()?;
 
     Ok(NormalizedEvent {
@@ -170,11 +183,15 @@ fn string_field(event: &Value, names: &[&str]) -> Option<String> {
     })
 }
 
-fn ics_value(event: &IcalEvent, name: &str) -> Option<String> {
+fn ics_property<'a>(event: &'a IcalEvent, name: &str) -> Option<&'a Property> {
     event
         .properties
         .iter()
         .find(|property| property.name.eq_ignore_ascii_case(name))
+}
+
+fn ics_value(event: &IcalEvent, name: &str) -> Option<String> {
+    ics_property(event, name)
         .and_then(|property| property.value.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -187,15 +204,40 @@ fn parse_rfc3339(value: &str) -> Result<DateTime<Utc>> {
         .with_context(|| format!("invalid RFC3339 datetime: {value}"))
 }
 
-fn parse_ics_datetime(value: &str) -> Result<DateTime<Utc>> {
+fn parse_ics_datetime(property: &Property) -> Result<DateTime<Utc>> {
+    let value = property.value.as_deref().unwrap_or_default().trim();
+    let mut zones = property
+        .params
+        .iter()
+        .flatten()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("TZID"));
+    let zone = match zones.next() {
+        // Retain the existing UTC interpretation of unqualified times.
+        None => chrono_tz::UTC,
+        Some((_, names)) => {
+            if names.len() != 1 || zones.next().is_some() {
+                bail!("ICS {} needs a single TZID", property.name);
+            }
+            names[0]
+                .trim()
+                .parse::<Tz>()
+                .with_context(|| format!("unknown ICS timezone for {}", property.name))?
+        }
+    };
+
+    // Explicit instants and all-day dates keep their previous interpretation.
     if let Ok(value) = DateTime::parse_from_rfc3339(value) {
         return Ok(value.with_timezone(&Utc));
     }
     if let Ok(value) = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ") {
         return Ok(Utc.from_utc_datetime(&value));
     }
-    if let Ok(value) = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S") {
-        return Ok(Utc.from_utc_datetime(&value));
+    if let Ok(local) = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S") {
+        return match zone.from_local_datetime(&local) {
+            LocalResult::Single(time) => Ok(time.with_timezone(&Utc)),
+            LocalResult::Ambiguous(..) => bail!("ambiguous ICS {} in {zone}", property.name),
+            LocalResult::None => bail!("nonexistent ICS {} in {zone}", property.name),
+        };
     }
     if let Ok(value) = NaiveDate::parse_from_str(value, "%Y%m%d") {
         let starts_at = value
@@ -210,6 +252,100 @@ fn parse_ics_datetime(value: &str) -> Result<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ics_event(properties: &str) -> Result<NormalizedEvent> {
+        let feed = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Town Hall\r\n{properties}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        Ok(parse_events(EventSourceKind::Ics, &feed)?.remove(0))
+    }
+
+    #[test]
+    fn ics_tzid_resolves_both_times_with_the_date_specific_offset() {
+        for (date, start_hour) in [("20260701", 18), ("20260101", 19)] {
+            let event = ics_event(&format!(
+                "DTSTART;TZID=\"Europe/London\":{date}T190000\r\nDTEND;TZID=Europe/London:{date}T200000"
+            )).unwrap();
+            assert_eq!(
+                event.starts_at.format("%Y%m%dT%H%M%SZ").to_string(),
+                format!("{date}T{start_hour}0000Z")
+            );
+            assert_eq!(
+                event.ends_at.unwrap() - event.starts_at,
+                chrono::Duration::hours(1)
+            );
+        }
+    }
+
+    #[test]
+    fn ics_rejects_unresolved_local_times() {
+        for (property, reason) in [
+            ("DTSTART;TZID=Europe/London:20260329T013000", "nonexistent"),
+            ("DTSTART;TZID=Europe/London:20261025T013000", "ambiguous"),
+            (
+                "DTSTART;TZID=Not/AZone:20260701T190000",
+                "unknown ICS timezone",
+            ),
+            (
+                "DTSTART:20260329T003000Z\r\nDTEND;TZID=Europe/London:20260329T013000",
+                "nonexistent",
+            ),
+        ] {
+            assert!(ics_event(property)
+                .unwrap_err()
+                .to_string()
+                .contains(reason));
+        }
+    }
+
+    #[test]
+    fn ics_preserves_all_day_floating_and_explicit_instants() {
+        for property in [
+            "DTSTART;VALUE=DATE:20260701",
+            "DTSTART:20260701T000000",
+            "DTSTART:20260701T000000Z",
+            "DTSTART:2026-07-01T01:00:00+01:00",
+        ] {
+            assert_eq!(
+                ics_event(property).unwrap().starts_at.to_rfc3339(),
+                "2026-07-01T00:00:00+00:00"
+            );
+        }
+    }
+
+    #[test]
+    fn event_end_must_follow_start_in_utc() {
+        for end in ["2026-07-01T19:00:00+01:00", "2026-07-01T17:59:59Z"] {
+            let feed = serde_json::json!([{
+                "title": "Town Hall", "starts_at": "2026-07-01T18:00:00Z", "ends_at": end
+            }]);
+            assert!(parse_events(EventSourceKind::Json, &feed.to_string()).is_err());
+        }
+        for end in ["180000", "175959"] {
+            let event = ics_event(&format!(
+                "DTSTART;TZID=Europe/London:20260701T190000\r\nDTEND:20260701T{end}Z"
+            ));
+            assert!(event.unwrap_err().to_string().contains("after its start"));
+        }
+    }
+
+    #[test]
+    fn feed_links_survive_storage_in_metadata() {
+        let json = parse_events(
+            EventSourceKind::Json,
+            r#"[{"title":"Town Hall","starts_at":"2026-07-01T18:00:00Z","link":" https://example.invalid/event " }]"#,
+        ).unwrap().remove(0);
+        let ics =
+            ics_event("DTSTART:20260701T180000Z\r\nURL:https://example.invalid/event").unwrap();
+        assert_eq!(ics.metadata["source"], "ics");
+        for event in [json, ics] {
+            assert_eq!(event.metadata["url"], "https://example.invalid/event");
+            assert_eq!(event.metadata["url"].as_str(), event.url.as_deref());
+            assert!(announcement_preview(&event)
+                .content
+                .contains("Link: https://example.invalid/event"));
+        }
+    }
 
     #[test]
     fn parses_json_event_feed() {

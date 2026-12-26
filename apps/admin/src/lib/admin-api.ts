@@ -1,6 +1,5 @@
 import type { AdminOverview } from "@/lib/admin-types";
 import { type AdminSession, signedOutAdminSession } from "@/lib/admin-auth";
-import { mockAdminOverview } from "@/lib/mock-admin-data";
 
 export type AdminApiResult<T> = {
   ok: boolean;
@@ -22,13 +21,12 @@ export type AdminRbacUpdatePayload = {
   actor_user_id?: string | null;
 };
 
-export type AdminSessionPayload = {
-  guild_id: string | null;
-  user_id: string | null;
-  username: string | null;
-  is_owner: boolean;
-  role_ids: string[];
-  expires_at: string | null;
+export type AdminWriteMode = {
+  guildId: string;
+  writeMode: AdminOverview["writeMode"];
+  defaultWriteMode: AdminOverview["writeMode"];
+  requestedWriteMode?: AdminOverview["writeMode"] | null;
+  liveReady: boolean;
 };
 
 export type DiscordChannelRecord = {
@@ -68,20 +66,22 @@ export type DiscordRoleRecord = {
 };
 
 export type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
+  channels: DiscordChannelRecord[];
 };
 
 export type DiscordRolesPayload = {
-  roles?: DiscordRoleRecord[];
+  roles: DiscordRoleRecord[];
 };
 
-export type SyncDiscordChannelsPayload = {
+export type SyncDiscordChannelsPayload = DiscordChannelsPayload & DiscordRolesPayload & {
   guild_id: string;
-  channels?: DiscordChannelRecord[];
-  roles?: DiscordRoleRecord[];
 };
 
-export async function fetchAdminApi<T>(path: string, init?: RequestInit): Promise<AdminApiResult<T>> {
+export async function fetchAdminApi<T>(
+  path: string,
+  init?: RequestInit,
+  validate?: (payload: T) => boolean
+): Promise<AdminApiResult<T>> {
   try {
     const response = await fetch(`/api/tjarvis/${path}`, {
       ...init,
@@ -99,15 +99,17 @@ export async function fetchAdminApi<T>(path: string, init?: RequestInit): Promis
       }
     }
 
-    return {
-      ok: response.ok,
-      status: response.status,
-      payload,
-      error:
-        payload && typeof payload === "object" && "error" in payload
-          ? String((payload as { error?: unknown }).error)
-          : undefined,
-    };
+    const status = response.status;
+    const error = payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+      ? payload.error
+      : undefined;
+    if (!response.ok || error) {
+      return { ok: false, status, payload: null, error: error || `Rust returned HTTP ${status}.` };
+    }
+    if (!payload || typeof payload !== "object" || (validate && !validate(payload))) {
+      return { ok: false, status, payload: null, error: "Rust returned an unexpected response. Refresh to verify the current state." };
+    }
+    return { ok: true, status, payload };
   } catch (error) {
     return {
       ok: false,
@@ -119,68 +121,114 @@ export async function fetchAdminApi<T>(path: string, init?: RequestInit): Promis
 }
 
 export async function getAdminSession(): Promise<AdminSession> {
-  const result = await fetchAdminApi<AdminSessionPayload>("admin/session");
-  if (!result.ok || !result.payload) {
-    return signedOutAdminSession;
-  }
-  return {
-    ...signedOutAdminSession,
-    ...result.payload,
-  };
+  const result = await fetchAdminApi<AdminSession>("admin/session");
+  return result.ok && result.payload?.authenticated === true ? result.payload : signedOutAdminSession;
 }
 
-export async function getAdminOverview(guildId = mockAdminOverview.guildId) {
-  const response = await fetch(`/api/tjarvis/admin/overview?guild_id=${guildId}`, {
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    throw new Error(`TJARVIS API returned ${response.status}`);
+export async function getAdminOverview(guildId: string) {
+  const response = await fetchAdminApi<RawAdminOverview>(`admin/overview?guild_id=${encodeURIComponent(guildId)}`);
+  if (!response.ok || !response.payload) {
+    throw new Error(response.error ?? "Could not retrieve the admin overview.");
   }
-
-  return normalizeAdminOverview((await response.json()) as RawAdminOverview);
+  const overview = normalizeAdminOverview(response.payload);
+  if (overview.guildId !== guildId || overview.apiMode !== "rust" || !validMode(overview.writeMode)) {
+    throw new Error("Rust could not confirm the active server and publishing mode. Admin actions are disabled.");
+  }
+  return overview;
 }
 
 export async function getAdminRbac(guildId: string): Promise<AdminApiResult<AdminRbacPolicy>> {
-  return fetchAdminApi<AdminRbacPolicy>(`admin/rbac?guild_id=${encodeURIComponent(guildId)}`);
+  const result = await fetchAdminApi<AdminRbacPolicy>(`admin/rbac?guild_id=${encodeURIComponent(guildId)}`, undefined,
+    (policy) => policy.guildId === guildId && typeof policy.ownerBypass === "boolean"
+      && Array.isArray(policy.roleIds) && policy.roleIds.every((id) => typeof id === "string"));
+  if (!result.ok || !result.payload) return result;
+  const roleIds = [...new Set(result.payload.roleIds.map((id) => id.trim()).filter((id) => id && id !== guildId))];
+  return { ...result, payload: { ...result.payload, roleIds } };
 }
 
-export async function updateAdminRbac(payload: AdminRbacUpdatePayload): Promise<AdminApiResult<{ setting?: unknown }>> {
-  return fetchAdminApi<{ setting?: unknown }>("admin/rbac", {
+export async function updateAdminRbac(payload: AdminRbacUpdatePayload) {
+  return fetchAdminApi<{ setting: { guild_id: string; value: Pick<AdminRbacUpdatePayload, "role_ids" | "owner_bypass"> } }>("admin/rbac", {
     method: "POST",
     headers: {
       "content-type": "application/json",
     },
     body: JSON.stringify(payload),
-  });
+  }, ({ setting }) => setting?.guild_id === payload.guild_id && setting.value?.owner_bypass === payload.owner_bypass
+    && Array.isArray(setting.value.role_ids) && setting.value.role_ids.length === payload.role_ids.length
+    && setting.value.role_ids.every((id) => payload.role_ids.includes(id)));
+}
+
+function validChannels(rows: DiscordChannelRecord[], guildId: string) {
+  return Array.isArray(rows) && rows.every((row) =>
+    row?.guild_id === guildId && typeof row.channel_id === "string" && typeof row.kind === "string"
+    && typeof row.bot_can_view === "boolean" && typeof row.bot_can_send_messages === "boolean");
+}
+
+function validRoles(rows: DiscordRoleRecord[], guildId: string) {
+  return Array.isArray(rows) && rows.every((row) => row?.guild_id === guildId && typeof row.role_id === "string");
+}
+
+export function isMessageChannel(channel: DiscordChannelRecord) {
+  return channel.bot_can_view && channel.bot_can_send_messages && ["text", "announcement"].includes(channel.kind);
 }
 
 export async function getDiscordChannels(guildId: string): Promise<AdminApiResult<DiscordChannelsPayload>> {
-  return fetchAdminApi<DiscordChannelsPayload>(`discord/guilds/${encodeURIComponent(guildId)}/channels`);
+  return fetchAdminApi<DiscordChannelsPayload>(`discord/guilds/${encodeURIComponent(guildId)}/channels`, undefined,
+    ({ channels }) => validChannels(channels, guildId));
 }
 
 export async function getDiscordRoles(guildId: string): Promise<AdminApiResult<DiscordRolesPayload>> {
-  return fetchAdminApi<DiscordRolesPayload>(`discord/guilds/${encodeURIComponent(guildId)}/roles`);
+  return fetchAdminApi<DiscordRolesPayload>(`discord/guilds/${encodeURIComponent(guildId)}/roles`, undefined,
+    ({ roles }) => validRoles(roles, guildId));
+}
+
+export function discordChannelsQuery(guildId: string) {
+  return { queryKey: ["discord-channels", guildId], queryFn: () => getDiscordChannels(guildId), retry: false };
+}
+
+export function discordRolesQuery(guildId: string) {
+  return { queryKey: ["discord-roles", guildId], queryFn: () => getDiscordRoles(guildId), retry: false };
 }
 
 export async function syncDiscordChannels(guildId: string): Promise<AdminApiResult<SyncDiscordChannelsPayload>> {
   return fetchAdminApi<SyncDiscordChannelsPayload>(`discord/guilds/${encodeURIComponent(guildId)}/channels/sync`, {
     method: "POST",
-  });
+  }, (data) => data.guild_id === guildId && validChannels(data.channels, guildId) && validRoles(data.roles, guildId));
 }
 
-export async function getAdminWriteMode() {
-  return fetchAdminApi<{ guild_id: string; write_mode: "dry_run" | "live" }>("admin/write-mode");
+function validMode(mode: unknown) {
+  return mode === "dry_run" || mode === "live";
 }
 
-export async function setAdminWriteMode(mode: "dry_run" | "live") {
-  return fetchAdminApi<{ write_mode: string }>("admin/write-mode", {
+function validWriteMode(guildId: string) {
+  return (data: AdminWriteMode) =>
+    data.guildId === guildId && validMode(data.writeMode) && validMode(data.defaultWriteMode)
+    && (data.requestedWriteMode == null || validMode(data.requestedWriteMode))
+    && typeof data.liveReady === "boolean"
+    && (!data.liveReady || data.writeMode === "live")
+    && (data.writeMode !== "live" || (
+      data.defaultWriteMode === "live"
+      && (data.requestedWriteMode === undefined || data.requestedWriteMode === "live")
+    ));
+}
+
+export function adminWriteModeQuery(guildId: string) {
+  return {
+    queryKey: ["admin-write-mode", guildId],
+    queryFn: () => fetchAdminApi<AdminWriteMode>(`admin/write-mode?guild_id=${encodeURIComponent(guildId)}`, undefined, validWriteMode(guildId)),
+    retry: false,
+    refetchInterval: 30_000,
+  };
+}
+
+export async function setAdminWriteMode(guildId: string, mode: AdminWriteMode["writeMode"], actor: string | null) {
+  return fetchAdminApi<AdminWriteMode>("admin/write-mode", {
     method: "POST",
     headers: {
       "content-type": "application/json",
     },
-    body: JSON.stringify({ write_mode: mode }),
-  });
+    body: JSON.stringify({ guild_id: guildId, write_mode: mode, actor_user_id: actor }),
+  }, validWriteMode(guildId));
 }
 
 type RawAdminOverview = Partial<AdminOverview> & {
@@ -195,22 +243,27 @@ type RawAdminOverview = Partial<AdminOverview> & {
 };
 
 function normalizeAdminOverview(payload: RawAdminOverview): AdminOverview {
+  const writeMode = payload.writeMode ?? payload.write_mode;
+  const apiMode = payload.apiMode ?? payload.api_mode;
+  if (!writeMode || !apiMode) {
+    throw new Error("The admin overview did not include the publishing mode or data source.");
+  }
   return {
     guildId: payload.guildId ?? payload.guild_id ?? "unknown",
     guildName: payload.guildName ?? payload.guild_name ?? "Unknown Server",
-    writeMode: payload.writeMode ?? payload.write_mode ?? "dry_run",
-    apiMode: payload.apiMode ?? payload.api_mode ?? "rust",
+    writeMode,
+    apiMode,
     nextAction: payload.nextAction ?? payload.next_action ?? {
-      label: "System Ready",
-      reason: "No immediate actions required.",
+      label: "Review setup",
+      reason: "No recommended action was provided.",
       href: "/admin",
-      state: "ok",
+      state: "warn",
       routeCode: "system",
     },
     safetySignals: payload.safetySignals ?? payload.safety_signals ?? [],
-    launchGates: payload.launch_gates ?? [],
+    launchGates: payload.launchGates ?? payload.launch_gates ?? [],
     workflows: payload.workflows ?? [],
-    moduleSignals: payload.module_signals ?? [],
+    moduleSignals: payload.moduleSignals ?? payload.module_signals ?? [],
     activity: payload.activity ?? [],
     backup: payload.backup ?? {
       label: "Unknown",

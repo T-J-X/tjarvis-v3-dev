@@ -65,7 +65,14 @@ struct DiscordWebhookResponse {
 
 #[derive(Debug, Deserialize)]
 struct DiscordMessageResponse {
+    #[serde(deserialize_with = "message_snowflake")]
     id: String,
+}
+
+fn message_snowflake<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let id = String::deserialize(input)?;
+    validate_snowflake("message_id", &id).map_err(serde::de::Error::custom)?;
+    Ok(id)
 }
 
 impl WebhookPayload {
@@ -128,6 +135,8 @@ impl DiscordWebhookClient {
             http: reqwest::Client::builder()
                 .user_agent("tjarvis-v3/0.1")
                 .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
                 .build()
                 .context("failed to build Discord webhook HTTP client")?,
             bot_token,
@@ -147,6 +156,7 @@ impl DiscordWebhookClient {
             .json(&serde_json::json!({ "name": name }))
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("failed to create Discord webhook")?;
         let webhook = decode_discord_response::<DiscordWebhookResponse>(response).await?;
         let token = webhook
@@ -182,6 +192,7 @@ impl DiscordWebhookClient {
             .get(url)
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("failed to check Discord webhook")?;
         let webhook = decode_discord_response::<DiscordWebhookResponse>(response).await?;
 
@@ -219,6 +230,7 @@ impl DiscordWebhookClient {
             .json(payload)
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("failed to send Discord webhook")?;
         let message = decode_discord_response::<DiscordMessageResponse>(response).await?;
 
@@ -255,6 +267,7 @@ impl DiscordWebhookClient {
             .json(payload)
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .context("failed to edit Discord webhook message")?;
         let message = decode_discord_response::<DiscordMessageResponse>(response).await?;
 
@@ -393,14 +406,19 @@ where
 {
     let status = response.status();
     if !status.is_success() {
-        let body = response.text().await.unwrap_or_default();
-        let trimmed = body.chars().take(300).collect::<String>();
-        bail!("Discord webhook API returned {status}: {trimmed}");
+        // Retain the HTTP status for retry decisions without logging a token
+        // in the URL or copying an upstream error body into durable receipts.
+        response
+            .error_for_status_ref()
+            .map_err(reqwest::Error::without_url)
+            .with_context(|| format!("Discord webhook API returned {status}"))?;
+        bail!("Discord webhook API returned {status}");
     }
 
     response
         .json::<T>()
         .await
+        .map_err(reqwest::Error::without_url)
         .context("failed to decode Discord webhook API response")
 }
 
@@ -411,6 +429,17 @@ fn elapsed_ms(started_at: Instant) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_send_receipt_requires_a_message_id() {
+        for invalid in [r#"{}"#, r#"{"id":""}"#, r#"{"id":"not-an-id"}"#] {
+            assert!(serde_json::from_str::<DiscordMessageResponse>(invalid).is_err());
+        }
+        assert!(
+            serde_json::from_str::<DiscordMessageResponse>(r#"{"id":"500000000000000001"}"#)
+                .is_ok()
+        );
+    }
 
     #[test]
     fn payload_disables_allowed_mentions_by_default() {

@@ -6,23 +6,25 @@ import type { ActivityEvent, AdminOverview } from "@/lib/admin-types";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { moduleHubIds, proofQueue, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
-import { findModule, findStudioById, findStudioForRoute, launchProgress, normalizeRoute, studioWorkspaceHref } from "@/components/data/route-helpers";
+import { moduleHubIds, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
+import { findModule, findStudioById, findStudioForRoute, normalizeRoute, studioWorkspaceHref } from "@/components/data/route-helpers";
+import { launchProgress, overviewMetrics } from "./overview-readiness";
 import { FlowTabsShowcase } from "@/components/console/flow-panel";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { StatusIcon, StatusPill, statusClass, statusLabel, toReadiness } from "@/components/shared/status";
-import { OverviewHero, RightStatusRail, WorkflowCard, type MetricTileItem, type ProofItem } from "@/components/dashboard/dashboard-kit";
+import { OverviewHero, RightStatusRail, WorkflowCard, type ProofItem } from "@/components/dashboard/dashboard-kit";
 import { cn } from "@/lib/utils";
 import styles from "./overview-page.module.css";
 
-import { useApiHealth } from "@/components/shared/api-health-provider";
+import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
 
 export function OverviewPage({ overview }: { overview: AdminOverview }) {
   const health = useApiHealth();
+  const publishing = usePublishingStatus();
   const heroMetrics = overviewMetrics(overview);
   const railItems = overviewRailItems(overview, health);
   
-  const systemReady = health.status === "healthy" && overview.safetySignals.every(s => s.state === "ok");
+  const systemReady = health.status === "healthy" && heroMetrics.every((tile) => tile.state === "ready");
 
   return (
     <div className={styles.workspace}>
@@ -30,12 +32,12 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
         title={systemReady ? "TJARVIS is ready." : "TJARVIS needs attention."}
         summary={
           systemReady
-            ? "All systems are online and workflows are healthy."
-            : "Some workflows are blocked, degraded, or waiting for proof."
+            ? "All reported checks passed for this server."
+            : "Review outstanding checks before publishing."
         }
-        modeLabel={overview.writeMode === "live" ? "Live Discord" : "Test mode"}
-        modeState={overview.writeMode === "live" ? "ready" : "test-mode"}
-        score={launchProgress()}
+        modeLabel={publishing.label}
+        modeState={publishing.state}
+        score={launchProgress(overview)}
         metrics={heroMetrics}
         primaryAction={{ label: "Events Studio", href: "/admin/events/studio" }}
         secondaryActions={[
@@ -54,7 +56,7 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
             <ModuleDrawer overview={overview} trigger="button" />
           </div>
           <div className={styles.workflowGrid}>
-            {ownerWorkflowCards().map((item) => (
+            {ownerWorkflowCards(overview).map((item) => (
               <WorkflowCard
                 key={item.title}
                 title={item.title}
@@ -88,25 +90,6 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
   );
 }
 
-function overviewMetrics(overview: AdminOverview): MetricTileItem[] {
-  const armedRoutes = overview.workflows.filter((workflow) => workflow.state === "ok").length;
-  const doctorWarnings = overview.safetySignals.filter((signal) => signal.state !== "ok").length;
-  
-  const liveModules = overview.moduleSignals.find(s => s.name === "Modules live")?.value ?? 0;
-  const needsProof = overview.moduleSignals.find(s => s.name === "Needs proof")?.value ?? 0;
-  const eventsQueued = overview.moduleSignals.find(s => s.name === "Events queued")?.value ?? 0;
-  const translationsToday = overview.moduleSignals.find(s => s.name === "Translations today")?.value ?? 0;
-
-  return [
-    { label: "Modules live", value: String(liveModules), state: liveModules > 0 ? "ready" : "watch" },
-    { label: "Needs proof", value: String(needsProof), state: needsProof > 0 ? "needs-proof" : "ready" },
-    { label: "Webhook routes", value: String(armedRoutes), state: armedRoutes > 0 ? "ready" : "watch" },
-    { label: "Events queued", value: String(eventsQueued), state: "ready" },
-    { label: "Translations today", value: String(translationsToday), state: "ready" },
-    { label: "Doctor warnings", value: String(doctorWarnings), state: doctorWarnings > 0 ? "needs-proof" : "ready" },
-  ];
-}
-
 function overviewRailItems(overview: AdminOverview, health: import("@/components/shared/api-health-provider").ApiHealthState): ProofItem[] {
   const proofItems = overview.safetySignals
     .filter((item) => item.state !== "ok")
@@ -121,14 +104,15 @@ function overviewRailItems(overview: AdminOverview, health: import("@/components
   return [
     {
       label: "Rust API",
-      detail: health.status === "healthy" ? "The admin console is reading live Rust data." : "Fallback data is visible until Rust responds.",
+      detail: health.status === "healthy" ? "The admin console is reading live Rust data." : "Rust could not confirm the current server state.",
       state: health.status === "healthy" ? "ready" : "needs-proof",
     },
     ...proofItems,
   ];
 }
 
-function ownerWorkflowCards() {
+function ownerWorkflowCards(overview: AdminOverview) {
+  const workflowState = (id: string) => toReadiness(overview.workflows.find((item) => item.id === id)?.state ?? "warn");
   const events = findStudioById("events");
   const translation = findStudioById("translation");
   const welcome = findStudioById("welcome");
@@ -142,7 +126,7 @@ function ownerWorkflowCards() {
           description: "Run setup, sync Discord context, and clear Doctor checks.",
           href: guide.href,
           icon: guide.icon,
-          state: guide.status,
+          state: launchProgress(overview) === 100 ? "ready" : "watch",
           actionLabel: "Open",
         }
       : null,
@@ -152,7 +136,7 @@ function ownerWorkflowCards() {
           description: events.primaryFact,
           href: studioWorkspaceHref(events),
           icon: studioIcons[events.theme],
-          state: events.status,
+          state: workflowState("events"),
           actionLabel: "Build",
         }
       : null,
@@ -162,7 +146,7 @@ function ownerWorkflowCards() {
           description: translation.primaryFact,
           href: studioWorkspaceHref(translation),
           icon: studioIcons[translation.theme],
-          state: translation.status,
+          state: workflowState("translate"),
           actionLabel: "Map",
         }
       : null,
@@ -172,7 +156,7 @@ function ownerWorkflowCards() {
           description: welcome.primaryFact,
           href: studioWorkspaceHref(welcome),
           icon: studioIcons[welcome.theme],
-          state: welcome.status,
+          state: workflowState("welcome"),
           actionLabel: "Preview",
         }
       : null,
@@ -182,7 +166,7 @@ function ownerWorkflowCards() {
           description: tickets.primaryFact,
           href: studioWorkspaceHref(tickets),
           icon: studioIcons[tickets.theme],
-          state: tickets.status,
+          state: workflowState("tickets"),
           actionLabel: "Design",
         }
       : null,
@@ -192,7 +176,7 @@ function ownerWorkflowCards() {
           description: "Owner access, publishing mode, privacy, and operating controls.",
           href: settings.href,
           icon: settings.icon,
-          state: settings.status,
+          state: toReadiness(overview.launchGates.find((gate) => gate.id === "access")?.state ?? "warn"),
           actionLabel: "Review",
         }
       : null,
@@ -302,19 +286,22 @@ export function StudioShelf() {
 }
 
 export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
+  const publishing = usePublishingStatus();
+  const proofQueue = overview.launchGates.map((gate) => ({ ...gate, state: toReadiness(gate.state) }));
   return (
     <section className={cn(styles.panel, styles.proofQueuePanel)}>
       <div className="panel-heading">
         <div>
           <p className="context-label">Proof Queue</p>
-          <h2>Fastest safe path to live confidence.</h2>
+          <h2>Launch checks for this server</h2>
         </div>
-        <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
-          {overview.writeMode === "live" ? "Live Discord" : "Test mode"}
+        <StatusPill state={publishing.state}>
+          {publishing.label}
         </StatusPill>
       </div>
       <ScrollArea className={styles.proofScroll}>
         <div className={styles.proofQueue}>
+          {!proofQueue.length && <p>Launch checks are unavailable.</p>}
           {proofQueue.map((item, index) => (
             <Link href={item.href} className={cn(styles.proofCard, statusClass(item.state))} key={item.id}>
               <b>{String(index + 1).padStart(2, "0")}</b>
@@ -332,12 +319,13 @@ export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
 }
 
 export function SystemRail({ overview }: { overview: AdminOverview }) {
+  const score = launchProgress(overview);
   return (
     <section className={cn(styles.panel, styles.systemRail)}>
       <div className={styles.railMeter}>
-        <span>Launch confidence</span>
-        <strong>{launchProgress()}%</strong>
-        <Progress value={launchProgress()} />
+        <span>Launch checks passed</span>
+        <strong>{score === null ? "—" : `${score}%`}</strong>
+        <Progress value={score} aria-label="Launch checks passed" />
       </div>
       <div className={styles.railList}>
         {overview.safetySignals.slice(0, 4).map((signal) => (

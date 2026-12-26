@@ -20,31 +20,32 @@ export const signedOutAdminSession: AdminSession = {
 
 export function normalizeAdminReturnTo(value?: string | null) {
   const trimmed = value?.trim();
-  if (!trimmed || trimmed === "/admin/login") {
+  if (!trimmed || !trimmed.startsWith("/admin") || trimmed.includes("\\")) return "/admin";
+
+  try {
+    const url = new URL(trimmed, "https://admin.invalid");
+    if (
+      !/^\/admin(?:\/|$)/.test(url.pathname) ||
+      /^\/admin\/(?:login|auth)(?:\/|$)/.test(url.pathname)
+    ) return "/admin";
+    return url.pathname + url.search + url.hash;
+  } catch {
     return "/admin";
   }
+}
 
-  if (trimmed.startsWith("/admin") && !trimmed.startsWith("//") && !trimmed.includes("://")) {
-    return trimmed;
-  }
-
-  return "/admin";
+function adminLoginParams(guildId: string, returnTo?: string | null) {
+  const params = new URLSearchParams({ return_to: normalizeAdminReturnTo(returnTo) });
+  if (guildId.trim()) params.set("guild_id", guildId.trim());
+  return params;
 }
 
 export function adminLoginPageHref(guildId: string, returnTo?: string | null) {
-  const params = new URLSearchParams({
-    guild_id: guildId,
-    return_to: normalizeAdminReturnTo(returnTo),
-  });
-  return `/admin/login?${params.toString()}`;
+  return `/admin/login?${adminLoginParams(guildId, returnTo)}`;
 }
 
 export function discordLoginHref(guildId: string, returnTo?: string | null) {
-  const params = new URLSearchParams({
-    guild_id: guildId,
-    return_to: normalizeAdminReturnTo(returnTo),
-  });
-  return `/admin/auth/discord/start?${params.toString()}`;
+  return `/admin/auth/discord/start?${adminLoginParams(guildId, returnTo)}`;
 }
 
 export function discordLogoutHref(guildId: string, returnTo?: string | null) {

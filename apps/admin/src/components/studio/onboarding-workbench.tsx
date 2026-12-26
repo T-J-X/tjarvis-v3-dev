@@ -16,6 +16,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 
+import {
+  type AdminApiResult as ApiResult,
+  fetchAdminApi,
+  discordChannelsQuery,
+  type DiscordRoleRecord,
+  discordRolesQuery,
+  type DiscordChannelRecord,
+  isMessageChannel,
+} from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -38,31 +47,8 @@ import { cn } from "@/lib/utils";
 import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
+import { moduleReceiptsQuery, receiptState, selectedChannel, selectedRole } from "./workbench-data";
 import styles from "./studio-workbench.module.css";
-
-type ApiResult<T> = {
-  ok: boolean;
-  status: number;
-  payload: T | null;
-  error?: string;
-};
-
-type DiscordChannelRecord = {
-  channel_id: string;
-  name: string | null;
-  kind: string;
-  bot_can_view: boolean;
-  bot_can_send_messages: boolean;
-  bot_can_manage_webhooks: boolean;
-  last_error: string | null;
-};
-
-type DiscordRoleRecord = {
-  role_id: string;
-  name: string | null;
-  position: number | null;
-  is_deleted: boolean;
-};
 
 type OnboardingTemplate = {
   content?: string;
@@ -104,14 +90,6 @@ type AutoroleAssignmentRecord = {
   created_at: string;
 };
 
-type DeliveryRecord = {
-  id?: string;
-  channel_id?: string | null;
-  status?: string;
-  dry_run?: boolean;
-  created_at?: string;
-};
-
 type RuleKind = "welcome" | "goodbye";
 
 type RulesPayload = {
@@ -124,18 +102,6 @@ type AutoroleRulesPayload = {
 
 type AutoroleAssignmentsPayload = {
   assignments?: AutoroleAssignmentRecord[];
-};
-
-type DiscordChannelsPayload = {
-  channels?: DiscordChannelRecord[];
-};
-
-type DiscordRolesPayload = {
-  roles?: DiscordRoleRecord[];
-};
-
-type DeliveriesPayload = {
-  deliveries?: DeliveryRecord[];
 };
 
 type OnboardingPreviewPayload = {
@@ -168,7 +134,7 @@ export function OnboardingWorkbench({
 }) {
   const queryClient = useQueryClient();
   const data = useOnboardingData(overview.guildId);
-  const canWrite = session.authenticated;
+  const canWrite = session.authenticated && session.guild_id === overview.guildId;
   const [ruleKind, setRuleKind] = useState<RuleKind>("welcome");
   const [selectedRuleId, setSelectedRuleId] = useState("");
   const [channelId, setChannelId] = useState("");
@@ -182,12 +148,13 @@ export function OnboardingWorkbench({
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   const preferredChannelId = preferredOnboardingChannelId(data.channelOptions);
-  const effectiveChannelId = safeChannelId(channelId, data.channelOptions, preferredChannelId);
+  const effectiveChannelId = selectedChannel(channelId, data.channelOptions, selectedRuleId ? "" : preferredChannelId);
   const activeRule = selectedRuleId
     ? [...data.welcomeRules, ...data.goodbyeRules].find((rule) => rule.id === selectedRuleId) ?? null
     : null;
+  const ruleUnavailable = !!selectedRuleId && !activeRule;
   const localPreview = previewContent || renderLocalTemplate(content, overview.guildId, testUserId, testUsername);
-  const effectiveRoleId = safeRoleId(selectedRoleId, data.roleOptions, data.roleOptions[0]?.role_id ?? "");
+  const effectiveRoleId = selectedRole(selectedRoleId, data.roleOptions, data.roleOptions[0]?.role_id ?? "");
 
   function actorPayload() {
     return session.user_id ? { actor_user_id: session.user_id } : {};
@@ -196,7 +163,7 @@ export function OnboardingWorkbench({
   async function refreshOnboarding() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["onboarding-workbench"] }),
-      queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
     ]);
   }
 
@@ -237,7 +204,7 @@ export function OnboardingWorkbench({
     mutationFn: () => {
       const endpoint = onboardingRuleEndpoint(ruleKind, activeRule?.id);
       const method = activeRule ? "PATCH" : "POST";
-      return requestOnboardingApi<OnboardingRuleRecord>(endpoint, {
+      return fetchAdminApi<OnboardingRuleRecord>(endpoint, {
         method,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -258,6 +225,7 @@ export function OnboardingWorkbench({
       report(activeRule ? "Rule saved" : "Rule created", result, (payload) => {
         if (payload?.id) {
           setSelectedRuleId(payload.id);
+          setChannelId(payload.channel_id);
         }
         return payload
           ? `${ruleLabel(ruleKind)} rule targets ${shortChannel(payload.channel_id)} and is ${payload.enabled ? "enabled" : "in test mode"}.`
@@ -271,7 +239,7 @@ export function OnboardingWorkbench({
 
   const toggleRule = useMutation({
     mutationFn: ({ kind, rule, enabled }: { kind: RuleKind; rule: OnboardingRuleRecord; enabled: boolean }) =>
-      requestOnboardingApi<OnboardingRuleRecord>(onboardingRuleEndpoint(kind, rule.id), {
+      fetchAdminApi<OnboardingRuleRecord>(onboardingRuleEndpoint(kind, rule.id), {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -291,7 +259,7 @@ export function OnboardingWorkbench({
 
   const testRule = useMutation({
     mutationFn: ({ kind, rule }: { kind: RuleKind; rule: OnboardingRuleRecord }) =>
-      requestOnboardingApi<OnboardingPreviewPayload>(`${onboardingRuleEndpoint(kind, rule.id)}/test`, {
+      fetchAdminApi<OnboardingPreviewPayload>(`${onboardingRuleEndpoint(kind, rule.id)}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -317,7 +285,7 @@ export function OnboardingWorkbench({
 
   const createAutorole = useMutation({
     mutationFn: () =>
-      requestOnboardingApi<AutoroleRuleRecord>("onboarding/autorole-rules", {
+      fetchAdminApi<AutoroleRuleRecord>("onboarding/autorole-rules", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -339,7 +307,7 @@ export function OnboardingWorkbench({
 
   const toggleAutorole = useMutation({
     mutationFn: ({ rule, enabled }: { rule: AutoroleRuleRecord; enabled: boolean }) =>
-      requestOnboardingApi<AutoroleRuleRecord>(`onboarding/autorole-rules/${encodeURIComponent(rule.id)}`, {
+      fetchAdminApi<AutoroleRuleRecord>(`onboarding/autorole-rules/${encodeURIComponent(rule.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -359,7 +327,7 @@ export function OnboardingWorkbench({
 
   const testAutorole = useMutation({
     mutationFn: (rule: AutoroleRuleRecord) =>
-      requestOnboardingApi<AutoroleTestPayload>(`onboarding/autorole-rules/${encodeURIComponent(rule.id)}/test`, {
+      fetchAdminApi<AutoroleTestPayload>(`onboarding/autorole-rules/${encodeURIComponent(rule.id)}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -440,6 +408,11 @@ export function OnboardingWorkbench({
             <Field>
               <FieldLabel>Target channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectiveChannelId} onValueChange={setChannelId} />
+              {ruleUnavailable ? (
+                <FieldDescription>The saved rule is unavailable. Reload the rule list before editing.</FieldDescription>
+              ) : channelId && !effectiveChannelId ? (
+                <FieldDescription>The selected channel is unavailable. Sync channels or choose another before saving.</FieldDescription>
+              ) : null}
             </Field>
             <Field>
               <FieldLabel htmlFor="onboarding-alias">Posting alias</FieldLabel>
@@ -474,7 +447,7 @@ export function OnboardingWorkbench({
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
-            <Button type="button" disabled={!canWrite || busy || !effectiveChannelId || !content.trim()} onClick={() => saveRule.mutate()}>
+            <Button type="button" disabled={!canWrite || busy || ruleUnavailable || !effectiveChannelId || !content.trim()} onClick={() => saveRule.mutate()}>
               {activeRule ? <SaveIcon data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
               {activeRule ? "Save rule" : "Create rule"}
             </Button>
@@ -546,6 +519,9 @@ export function OnboardingWorkbench({
             <Field className={styles.fullSpan}>
               <FieldLabel>Role</FieldLabel>
               <RoleSelect roles={data.roleOptions} value={effectiveRoleId} onValueChange={setSelectedRoleId} />
+              {selectedRoleId && !effectiveRoleId && (
+                <FieldDescription>The selected role is unavailable. Sync roles or choose another.</FieldDescription>
+              )}
             </Field>
           </FieldGroup>
           <div className={styles.buttonRow}>
@@ -669,8 +645,8 @@ export function OnboardingProof({
   session: AdminSession;
 }) {
   const data = useOnboardingData(overview.guildId);
-  const latestAssignment = data.assignments[0];
-  const latestDelivery = data.deliveries[0];
+  const latestAssignment = data.assignments.find((row) => row.guild_id === overview.guildId);
+  const latestDelivery = data.receipts?.latest;
   const rows = [
     {
       label: "Admin session",
@@ -683,18 +659,18 @@ export function OnboardingProof({
       state: data.welcomeState === "ready" && data.goodbyeState === "ready" ? "ready" : "watch",
     },
     {
-      label: "Autorole test mode",
+      label: "Latest autorole assignment",
       detail: latestAssignment
         ? `${recordStatusLabel(latestAssignment.status)} for ${roleLabelById(data.roles, latestAssignment.role_id)}.`
-        : "No autorole assignment test mode is visible yet.",
-      state: latestAssignment ? "test-mode" : "watch",
+        : "No autorole assignment is visible yet.",
+      state: receiptState(latestAssignment),
     },
     {
       label: "Webhook receipt",
       detail: latestDelivery
         ? `${recordStatusLabel(latestDelivery.status)} delivery for ${shortChannel(latestDelivery.channel_id)}.`
-        : "Run a welcome or goodbye test mode to record a webhook receipt.",
-      state: latestDelivery ? "test-mode" : "watch",
+        : data.receipts?.error ?? "Test a welcome or goodbye rule to record a webhook receipt.",
+      state: data.receipts?.state ?? "watch",
     },
   ] as const;
 
@@ -864,9 +840,9 @@ function useOnboardingData(guildId: string) {
   const goodbyeQuery = useOnboardingQuery<RulesPayload>(`onboarding/goodbye-rules?guild_id=${guild}`);
   const autoroleQuery = useOnboardingQuery<AutoroleRulesPayload>(`onboarding/autorole-rules?guild_id=${guild}`);
   const assignmentsQuery = useOnboardingQuery<AutoroleAssignmentsPayload>(`onboarding/autorole-assignments?guild_id=${guild}&limit=10`);
-  const channelsQuery = useOnboardingQuery<DiscordChannelsPayload>(`discord/guilds/${guild}/channels`);
-  const rolesQuery = useOnboardingQuery<DiscordRolesPayload>(`discord/guilds/${guild}/roles`);
-  const deliveriesQuery = useOnboardingQuery<DeliveriesPayload>(`webhook-deliveries?guild_id=${guild}&limit=10`);
+  const channelsQuery = useQuery(discordChannelsQuery(guildId));
+  const rolesQuery = useQuery(discordRolesQuery(guildId));
+  const deliveriesQuery = useQuery(moduleReceiptsQuery(guildId, "onboarding"));
 
   const welcomeRules = useMemo(
     () => (welcomeQuery.data?.ok ? welcomeQuery.data.payload?.rules ?? [] : []),
@@ -892,14 +868,10 @@ function useOnboardingData(guildId: string) {
     () => (rolesQuery.data?.ok ? rolesQuery.data.payload?.roles ?? [] : []),
     [rolesQuery.data]
   );
-  const deliveries = useMemo(
-    () => (deliveriesQuery.data?.ok ? deliveriesQuery.data.payload?.deliveries ?? [] : []),
-    [deliveriesQuery.data]
-  );
   const channelOptions = useMemo(
     () =>
       channels
-        .filter((channel) => channel.bot_can_view && channel.bot_can_send_messages)
+        .filter(isMessageChannel)
         .sort((left, right) => channelLabel(left).localeCompare(channelLabel(right))),
     [channels]
   );
@@ -918,7 +890,7 @@ function useOnboardingData(guildId: string) {
     assignments,
     channels,
     roles,
-    deliveries,
+    receipts: deliveriesQuery.data,
     channelOptions,
     roleOptions,
     isFetching:
@@ -939,40 +911,10 @@ function useOnboardingData(guildId: string) {
 function useOnboardingQuery<T>(path: string) {
   return useQuery({
     queryKey: ["onboarding-workbench", path],
-    queryFn: () => fetchOnboardingApi<T>(path),
+    queryFn: () => fetchAdminApi<T>(path),
     staleTime: 20_000,
     retry: false,
   });
-}
-
-async function fetchOnboardingApi<T>(path: string): Promise<ApiResult<T>> {
-  return requestOnboardingApi<T>(path, { method: "GET" });
-}
-
-async function requestOnboardingApi<T>(path: string, init: RequestInit): Promise<ApiResult<T>> {
-  const response = await fetch(`/api/tjarvis/${path}`, {
-    ...init,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let payload: T | null = null;
-
-  if (text) {
-    try {
-      payload = JSON.parse(text) as T;
-    } catch {
-      payload = null;
-    }
-  }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    payload,
-    error: payload && typeof payload === "object" && "error" in payload
-      ? String((payload as { error?: unknown }).error)
-      : undefined,
-  };
 }
 
 function onboardingRuleEndpoint(kind: RuleKind, id?: string) {
@@ -1056,20 +998,6 @@ function preferredOnboardingChannelId(channels: DiscordChannelRecord[]) {
     channels[0]?.channel_id ??
     ""
   );
-}
-
-function safeChannelId(chosen: string, channels: DiscordChannelRecord[], fallback: string) {
-  if (chosen && channels.some((channel) => channel.channel_id === chosen)) {
-    return chosen;
-  }
-  return fallback;
-}
-
-function safeRoleId(chosen: string, roles: DiscordRoleRecord[], fallback: string) {
-  if (chosen && roles.some((role) => role.role_id === chosen)) {
-    return chosen;
-  }
-  return fallback;
 }
 
 function channelLabel(channel: DiscordChannelRecord) {

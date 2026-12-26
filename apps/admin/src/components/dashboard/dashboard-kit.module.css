@@ -76,6 +76,7 @@
 
 .heroSummary {
   display: grid;
+  container-type: inline-size;
   align-content: end;
   gap: 12px;
   border-left: 1px solid var(--divider);
@@ -141,6 +142,16 @@
 
 .metricTile small {
   color: var(--text-dim);
+}
+
+@container (min-width: 235px) and (max-width: 365px) {
+  .heroSummary .metricGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .heroSummary .metricTile b {
+    font-size: 1.08rem;
+  }
 }
 
 .rightRail {
@@ -560,6 +571,7 @@
   }
 
   .stepper {
+    max-width: 100%;
     flex-wrap: nowrap;
     justify-content: flex-start;
     overflow-x: auto;

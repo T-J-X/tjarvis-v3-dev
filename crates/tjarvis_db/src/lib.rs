@@ -1,3 +1,5 @@
+pub mod backups;
+
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -78,6 +80,7 @@ pub struct NewScheduledAnnouncement<'a> {
     pub channel_id: &'a str,
     pub content: Value,
     pub scheduled_for: DateTime<Utc>,
+    pub dry_run: bool,
     pub actor_user_id: Option<&'a str>,
 }
 
@@ -117,17 +120,17 @@ pub struct NewEventSeries<'a> {
     pub actor_user_id: Option<&'a str>,
 }
 
-#[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
-pub struct EventSeriesOccurrenceRecord {
-    pub id: Uuid,
-    pub series_id: Uuid,
-    pub occurrence_date: NaiveDate,
+pub struct PlannedOccurrence {
+    pub date: NaiveDate,
     pub send_at: DateTime<Utc>,
-    pub kind: String,
-    pub reminder_offset_minutes: i32,
-    pub scheduled_announcement_id: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub reminder_offset: Option<i32>,
+    pub content: Value,
+}
+
+pub struct MaterializedSeries {
+    pub main_count: usize,
+    pub reminder_count: usize,
+    pub next_job_id: Uuid,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
@@ -154,6 +157,7 @@ pub struct NewEventReminder<'a> {
     pub channel_id: &'a str,
     pub content: Value,
     pub remind_at: DateTime<Utc>,
+    pub dry_run: bool,
     pub actor_user_id: Option<&'a str>,
 }
 
@@ -179,6 +183,15 @@ pub struct AuditLogRecord {
     pub metadata: Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, sqlx::FromRow, Serialize)]
+pub struct AuditLogSummary {
+    pub id: i64,
+    pub guild_id: Option<String>,
+    pub module_key: Option<String>,
+    pub action: String,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow, Serialize, Deserialize)]
@@ -686,6 +699,7 @@ pub struct AutomodEscalationMaterialization {
 pub struct ModerationActionDraft<'a> {
     pub moderation_case_id: Option<i64>,
     pub guild_id: &'a str,
+    pub actor_user_id: Option<&'a str>,
     pub action_kind: &'a str,
     pub status: &'a str,
     pub dry_run: bool,
@@ -1533,6 +1547,8 @@ pub async fn retry_job(pool: &PgPool, id: Uuid) -> Result<Option<JobRecord>> {
         r#"
         update jobs
         set status = 'queued',
+            -- Give an exhausted job one more attempt without erasing its attempt history.
+            max_attempts = greatest(max_attempts, attempts + 1),
             locked_by = null,
             locked_at = null,
             last_error = null,
@@ -1606,6 +1622,17 @@ pub async fn create_scheduled_announcement(
         .await
         .context("failed to begin scheduled announcement transaction")?;
 
+    let result = create_scheduled_announcement_in_tx(&mut tx, new_announcement).await?;
+    tx.commit()
+        .await
+        .context("failed to commit scheduled announcement transaction")?;
+    Ok(result)
+}
+
+async fn create_scheduled_announcement_in_tx(
+    tx: &mut sqlx::PgTransaction<'_>,
+    new_announcement: NewScheduledAnnouncement<'_>,
+) -> Result<(ScheduledAnnouncementRecord, JobRecord)> {
     let inserted = sqlx::query_as::<_, ScheduledAnnouncementRecord>(
         r#"
         insert into scheduled_announcements (guild_id, channel_id, content, scheduled_for, status)
@@ -1617,7 +1644,7 @@ pub async fn create_scheduled_announcement(
     .bind(new_announcement.channel_id)
     .bind(new_announcement.content)
     .bind(new_announcement.scheduled_for)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .context("failed to create scheduled announcement")?;
 
@@ -1632,10 +1659,11 @@ pub async fn create_scheduled_announcement(
     .bind(SCHEDULED_ANNOUNCEMENT_JOB_KIND)
     .bind(json!({
         "announcement_id": inserted.id.to_string(),
+        "dry_run": new_announcement.dry_run,
         "actor_user_id": new_announcement.actor_user_id,
     }))
     .bind(inserted.scheduled_for)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .context("failed to enqueue scheduled announcement job")?;
 
@@ -1650,12 +1678,12 @@ pub async fn create_scheduled_announcement(
     )
     .bind(inserted.id)
     .bind(job.id)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .context("failed to link scheduled announcement job")?;
 
     audit_scheduled_announcement(
-        &mut tx,
+        tx,
         &announcement,
         new_announcement.actor_user_id,
         "scheduled_announcement.create",
@@ -1664,9 +1692,6 @@ pub async fn create_scheduled_announcement(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .context("failed to commit scheduled announcement transaction")?;
     Ok((announcement, job))
 }
 
@@ -1846,6 +1871,17 @@ pub async fn set_event_series_enabled(
         return Ok(None);
     };
 
+    if let Some(previous) = series_record.job_id {
+        sqlx::query(
+            "update jobs set status='cancelled', updated_at=now()
+                     where id=$1 and job_kind=$2 and status='queued'",
+        )
+        .bind(previous)
+        .bind(EVENT_SERIES_MATERIALIZE_JOB_KIND)
+        .execute(&mut *tx)
+        .await
+        .context("failed to cancel superseded series job")?;
+    }
     let job = if enabled {
         let job = sqlx::query_as::<_, JobRecord>(
             r#"
@@ -1904,76 +1940,125 @@ pub async fn set_event_series_enabled(
     Ok(Some((series_record, job)))
 }
 
-pub async fn reserve_event_series_occurrence(
+/// A materialization job owns one generation of a series. Lock the series
+/// through publication of the next job, so pause/re-enable cannot fork the
+/// chain or leave a reserved occurrence without its scheduled announcement.
+pub async fn materialize_event_series(
     pool: &PgPool,
     series_id: Uuid,
-    occurrence_date: NaiveDate,
-    send_at: DateTime<Utc>,
-    kind: &str,
-    reminder_offset_minutes: i32,
-) -> Result<Option<EventSeriesOccurrenceRecord>> {
-    let occurrence = sqlx::query_as::<_, EventSeriesOccurrenceRecord>(
-        r#"
-        insert into event_series_occurrences (
-            series_id,
-            occurrence_date,
-            send_at,
-            kind,
-            reminder_offset_minutes
-        )
-        values ($1, $2, $3, $4, $5)
-        on conflict (series_id, occurrence_date, kind, reminder_offset_minutes)
-        do nothing
-        returning id, series_id, occurrence_date, send_at, kind, reminder_offset_minutes,
-                  scheduled_announcement_id, created_at, updated_at
-        "#,
-    )
-    .bind(series_id)
-    .bind(occurrence_date)
-    .bind(send_at)
-    .bind(kind)
-    .bind(reminder_offset_minutes)
-    .fetch_optional(pool)
-    .await
-    .context("failed to reserve event series occurrence")?;
-
-    Ok(occurrence)
-}
-
-pub async fn link_event_series_occurrence(
-    pool: &PgPool,
-    occurrence_id: Uuid,
-    scheduled_announcement_id: Uuid,
-) -> Result<EventSeriesOccurrenceRecord> {
-    let occurrence = sqlx::query_as::<_, EventSeriesOccurrenceRecord>(
-        r#"
-        update event_series_occurrences
-        set scheduled_announcement_id = $2,
-            updated_at = now()
-        where id = $1
-        returning id, series_id, occurrence_date, send_at, kind, reminder_offset_minutes,
-                  scheduled_announcement_id, created_at, updated_at
-        "#,
-    )
-    .bind(occurrence_id)
-    .bind(scheduled_announcement_id)
-    .fetch_one(pool)
-    .await
-    .context("failed to link event series occurrence")?;
-
-    Ok(occurrence)
-}
-
-pub async fn update_event_series_materialized_until(
-    pool: &PgPool,
-    series_id: Uuid,
+    job_id: Uuid,
+    actor_user_id: Option<&str>,
+    occurrences: Vec<PlannedOccurrence>,
     materialized_until: DateTime<Utc>,
     next_run_at: DateTime<Utc>,
-) -> Result<(EventSeriesRecord, JobRecord)> {
+) -> Result<Option<MaterializedSeries>> {
     let mut tx = pool
         .begin()
         .await
-        .context("failed to begin event series materialized update")?;
+        .context("failed to begin series materialization")?;
+    let target: Option<(String, String)> = sqlx::query_as(
+        "select guild_id, channel_id from event_series
+         where id = $1 and job_id = $2 and enabled for update",
+    )
+    .bind(series_id)
+    .bind(job_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((guild_id, channel_id)) = target else {
+        return Ok(None);
+    };
+
+    let mut main_count = 0;
+    let mut reminder_count = 0;
+    for occurrence in occurrences {
+        let kind = if occurrence.reminder_offset.is_some() {
+            "reminder"
+        } else {
+            "main"
+        };
+        // Older versions committed reservation, scheduling and linking separately.
+        // An unlinked reservation can already have a dispatch ready to run.
+        let reserved = sqlx::query_scalar::<_, Uuid>(
+            r#"
+            insert into event_series_occurrences
+                (series_id, occurrence_date, send_at, kind, reminder_offset_minutes)
+            values ($1, $2, $3, $4, $5)
+            on conflict (series_id, occurrence_date, kind, reminder_offset_minutes)
+            do nothing
+            returning id
+            "#,
+        )
+        .bind(series_id)
+        .bind(occurrence.date)
+        .bind(occurrence.send_at)
+        .bind(kind)
+        .bind(occurrence.reminder_offset.unwrap_or(-1))
+        .fetch_optional(&mut *tx)
+        .await
+        .context("failed to reserve event series occurrence")?;
+        let id = if let Some(id) = reserved {
+            id
+        } else {
+            let incomplete: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+                "select id, send_at from event_series_occurrences
+                 where series_id=$1 and occurrence_date=$2 and kind=$3 and reminder_offset_minutes=$4
+                   and scheduled_announcement_id is null for update",
+            )
+            .bind(series_id)
+            .bind(occurrence.date)
+            .bind(kind)
+            .bind(occurrence.reminder_offset.unwrap_or(-1))
+            .fetch_optional(&mut *tx).await?;
+            let Some((id, old_time)) = incomplete else {
+                continue;
+            };
+            let ambiguous: bool = sqlx::query_scalar(
+                "select exists(select 1 from scheduled_announcements a
+                 where a.guild_id=$1 and a.channel_id=$2 and a.scheduled_for in ($3,$4) and a.content=$5
+                   and not exists(select 1 from event_series_occurrences o where o.scheduled_announcement_id=a.id))",
+            )
+            .bind(&guild_id).bind(&channel_id).bind(old_time).bind(occurrence.send_at)
+            .bind(&occurrence.content).fetch_one(&mut *tx).await?;
+            if ambiguous {
+                // A matching standalone post could also be unrelated. Neither
+                // adopt it nor create a second one. Report this occurrence once.
+                sqlx::query(
+                    "insert into audit_log (guild_id,actor_user_id,module_key,action,target_type,target_id,metadata)
+                     select $1,$2,'events','events.series.repair_required','event_series_occurrence',$3,$4
+                     where not exists (select from audit_log where guild_id=$1 and target_id=$3
+                         and action='events.series.repair_required')"
+                ).bind(&guild_id).bind(actor_user_id).bind(id.to_string())
+                    .bind(json!({"series_id":series_id,"send_at":old_time}))
+                    .execute(&mut *tx).await?;
+                continue;
+            }
+            id
+        };
+        let (announcement, _) = create_scheduled_announcement_in_tx(
+            &mut tx,
+            NewScheduledAnnouncement {
+                guild_id: &guild_id,
+                channel_id: &channel_id,
+                content: occurrence.content,
+                scheduled_for: occurrence.send_at,
+                // A recurring rule is evaluated at each occurrence. It is
+                // independent of the mode of the periodic top-up worker.
+                dry_run: false,
+                actor_user_id,
+            },
+        )
+        .await?;
+        sqlx::query("update event_series_occurrences set scheduled_announcement_id=$2, send_at=$3, updated_at=now() where id=$1")
+            .bind(id).bind(announcement.id).bind(occurrence.send_at)
+            .execute(&mut *tx)
+            .await
+            .context("failed to link event series occurrence")?;
+        if occurrence.reminder_offset.is_some() {
+            reminder_count += 1;
+        } else {
+            main_count += 1;
+        }
+    }
 
     let job = sqlx::query_as::<_, JobRecord>(
         r#"
@@ -2021,7 +2106,11 @@ pub async fn update_event_series_materialized_until(
     tx.commit()
         .await
         .context("failed to commit event series materialized update")?;
-    Ok((series, job))
+    Ok(Some(MaterializedSeries {
+        main_count,
+        reminder_count,
+        next_job_id: job.id,
+    }))
 }
 
 pub async fn list_event_reminders(
@@ -2137,6 +2226,7 @@ pub async fn create_event_reminder(
     .bind(EVENT_REMINDER_DISPATCH_JOB_KIND)
     .bind(json!({
         "reminder_id": reminder_id.to_string(),
+        "dry_run": new_reminder.dry_run,
         "actor_user_id": new_reminder.actor_user_id,
     }))
     .bind(new_reminder.remind_at)
@@ -2240,6 +2330,7 @@ async fn select_event_reminder_for_update(
 pub async fn dispatch_event_reminder_delivery(
     pool: &PgPool,
     reminder_id: Uuid,
+    source_job_id: Uuid,
     webhook_id: Option<Uuid>,
     dry_run: bool,
     request_metadata: Value,
@@ -2257,7 +2348,9 @@ pub async fn dispatch_event_reminder_delivery(
         return Ok(None);
     };
 
-    if !matches!(reminder.status.as_str(), "queued" | "dispatching") {
+    if reminder.job_id != Some(source_job_id)
+        || !matches!(reminder.status.as_str(), "queued" | "dispatching")
+    {
         tx.rollback()
             .await
             .context("failed to rollback skipped event reminder transaction")?;
@@ -2350,9 +2443,28 @@ pub async fn dispatch_event_reminder_delivery(
     Ok(Some((updated, delivery_id, delivery_job)))
 }
 
+/// Standalone announcements have no parent series. A linked item must still
+/// belong to an enabled series, including after a delivery has been queued.
+pub async fn scheduled_series_active<'c>(
+    executor: impl sqlx::PgExecutor<'c>,
+    announcement_id: Uuid,
+) -> Result<bool> {
+    let enabled = sqlx::query_scalar::<_, bool>(
+        "select s.enabled from event_series_occurrences o
+         join event_series s on s.id=o.series_id
+         where o.scheduled_announcement_id=$1 for share of s",
+    )
+    .bind(announcement_id)
+    .fetch_all(executor)
+    .await
+    .context("failed to check scheduled announcement series")?;
+    Ok(enabled.into_iter().all(|enabled| enabled))
+}
+
 pub async fn dispatch_scheduled_announcement_delivery(
     pool: &PgPool,
     announcement_id: Uuid,
+    source_job_id: Uuid,
     webhook_id: Option<Uuid>,
     dry_run: bool,
     request_metadata: Value,
@@ -2383,10 +2495,32 @@ pub async fn dispatch_scheduled_announcement_delivery(
         return Ok(None);
     };
 
-    if !matches!(announcement.status.as_str(), "queued" | "dispatching") {
+    if announcement.job_id != Some(source_job_id)
+        || !matches!(announcement.status.as_str(), "queued" | "dispatching")
+    {
         tx.rollback()
             .await
             .context("failed to rollback skipped scheduled announcement transaction")?;
+        return Ok(None);
+    }
+
+    if !scheduled_series_active(&mut *tx, announcement_id).await? {
+        sqlx::query(
+            "update scheduled_announcements set status='skipped', updated_at=now() where id=$1",
+        )
+        .bind(announcement_id)
+        .execute(&mut *tx)
+        .await?;
+        audit_scheduled_announcement(
+            &mut tx,
+            &announcement,
+            actor_user_id,
+            "scheduled_announcement.series_paused",
+            None,
+            None,
+        )
+        .await?;
+        tx.commit().await?;
         return Ok(None);
     }
 
@@ -3006,6 +3140,85 @@ pub async fn get_discord_channel_cache(
     Ok(channel)
 }
 
+pub async fn guild_is_allowed(pool: &PgPool, guild_id: &str) -> Result<bool> {
+    sqlx::query_scalar("select exists (select 1 from guilds where guild_id = $1 and is_allowed)")
+        .bind(guild_id)
+        .fetch_one(pool)
+        .await
+        .context("failed to check guild setting")
+}
+
+/// An explicit disable takes precedence over existing configured routes or links.
+/// Guilds without a module override continue to use their own route settings.
+pub async fn guild_allows_module(pool: &PgPool, guild_id: &str, module_key: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        r#"
+        select exists (
+            select 1 from guilds g
+            left join modules m on m.guild_id = g.guild_id and m.module_key = $2
+            where g.guild_id = $1 and g.is_allowed and coalesce(m.enabled, true)
+        )
+        "#,
+    )
+    .bind(guild_id)
+    .bind(module_key)
+    .fetch_one(pool)
+    .await
+    .context("failed to check guild and module settings")
+}
+
+/// Register missing modules for automation setup. Unlike an explicit toggle,
+/// setup must never overwrite a concurrent disable or leave half a setup.
+pub async fn ensure_automation_modules(
+    pool: &PgPool,
+    guild_id: &str,
+    keys: &[&str],
+    actor_user_id: Option<&str>,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let allowed: Option<bool> =
+        sqlx::query_scalar("select is_allowed from guilds where guild_id = $1 for share")
+            .bind(guild_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if allowed != Some(true) {
+        bail!("Server is disabled");
+    }
+    sqlx::query(
+        r#"
+        with registered as (
+            insert into modules (guild_id, module_key, enabled, last_action_at)
+            select $1, requested.key, true, now() from unnest($2::text[]) as requested(key)
+            order by requested.key
+            on conflict (guild_id, module_key) do nothing
+            returning guild_id, module_key
+        )
+        insert into audit_log (guild_id, actor_user_id, module_key, action, target_type, target_id, metadata)
+        select guild_id, $3, module_key, 'module.enable', 'module', module_key, '{"enabled":true}'::jsonb
+        from registered
+        "#,
+    )
+    .bind(guild_id)
+    .bind(keys)
+    .bind(actor_user_id)
+    .execute(&mut *tx)
+    .await
+    .context("failed to register automation modules")?;
+    if let Some(key) = sqlx::query_scalar::<_, String>(
+        "select module_key from modules where guild_id = $1 and module_key = any($2)
+            and not enabled limit 1",
+    )
+    .bind(guild_id)
+    .bind(keys)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        bail!("Server or {key} module is disabled");
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn list_modules(pool: &PgPool, guild_id: &str) -> Result<Vec<ModuleRecord>> {
     let modules = sqlx::query_as::<_, ModuleRecord>(
         r#"
@@ -3077,6 +3290,28 @@ pub async fn set_module_enabled(
         .await
         .context("failed to commit module transaction")?;
     Ok(record)
+}
+
+/// A dashboard list never needs actor identifiers, targets, or raw setting values.
+pub async fn list_recent_audit_summary(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<AuditLogSummary>> {
+    sqlx::query_as::<_, AuditLogSummary>(
+        r#"
+        select id, guild_id, module_key, action, created_at
+        from audit_log
+        where ($1::text is null or guild_id = $1)
+        order by created_at desc, id desc
+        limit $2
+        "#,
+    )
+    .bind(guild_id)
+    .bind(limit.clamp(1, 200))
+    .fetch_all(pool)
+    .await
+    .context("failed to list audit summary")
 }
 
 pub async fn list_recent_audit_log(
@@ -3265,6 +3500,15 @@ pub async fn get_active_webhook_for_channel(
     guild_id: &str,
     channel_id: &str,
 ) -> Result<Option<WebhookRecord>> {
+    get_matching_active_webhook(pool, guild_id, channel_id, None).await
+}
+
+pub async fn get_matching_active_webhook(
+    pool: &PgPool,
+    guild_id: &str,
+    channel_id: &str,
+    webhook_id: Option<Uuid>,
+) -> Result<Option<WebhookRecord>> {
     let webhook = sqlx::query_as::<_, WebhookRecord>(
         r#"
         select id, guild_id, channel_id, name, avatar_url, discord_webhook_id, status, last_checked_at, last_error
@@ -3272,12 +3516,14 @@ pub async fn get_active_webhook_for_channel(
         where guild_id = $1
           and channel_id = $2
           and status = 'active'
+          and ($3::uuid is null or id = $3)
         order by updated_at desc, created_at desc
         limit 1
         "#,
     )
     .bind(guild_id)
     .bind(channel_id)
+    .bind(webhook_id)
     .fetch_optional(pool)
     .await
     .context("failed to get active webhook for channel")?;
@@ -3363,14 +3609,16 @@ pub async fn record_webhook_health_check(
         .await
         .context("failed to begin webhook health transaction")?;
 
-    sqlx::query(
+    // A skipped check is historical only. A disable that happened while a
+    // real check was in flight must also take precedence over its result.
+    let updated = sqlx::query(
         r#"
         update webhooks
         set status = $2,
             last_checked_at = now(),
             last_error = $3,
             updated_at = now()
-        where id = $1
+        where id = $1 and status <> 'disabled' and $2 <> 'dry_run'
         "#,
     )
     .bind(webhook_id)
@@ -3394,7 +3642,9 @@ pub async fn record_webhook_health_check(
     .await
     .context("failed to record webhook health check")?;
 
-    refresh_channel_webhook_summary_for_webhook_in_tx(&mut tx, webhook_id).await?;
+    if updated.rows_affected() > 0 {
+        refresh_channel_webhook_summary_for_webhook_in_tx(&mut tx, webhook_id).await?;
+    }
 
     tx.commit()
         .await
@@ -3494,7 +3744,13 @@ pub async fn record_webhook_delivery_event(
     draft: WebhookDeliveryDraft<'_>,
 ) -> Result<Uuid> {
     ensure_guild(pool, draft.guild_id).await?;
+    insert_webhook_delivery(pool, draft).await
+}
 
+async fn insert_webhook_delivery<'c>(
+    pool: impl sqlx::PgExecutor<'c>,
+    draft: WebhookDeliveryDraft<'_>,
+) -> Result<Uuid> {
     let id = sqlx::query_scalar::<_, Uuid>(
         r#"
         insert into webhook_deliveries (
@@ -3537,6 +3793,15 @@ pub async fn list_webhook_deliveries(
     guild_id: Option<&str>,
     limit: i64,
 ) -> Result<Vec<WebhookDeliveryRecord>> {
+    list_module_webhook_deliveries(pool, guild_id, None, limit).await
+}
+
+pub async fn list_module_webhook_deliveries(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    module_key: Option<&str>,
+    limit: i64,
+) -> Result<Vec<WebhookDeliveryRecord>> {
     let bounded_limit = limit.clamp(1, 200);
     let deliveries = sqlx::query_as::<_, WebhookDeliveryRecord>(
         r#"
@@ -3545,11 +3810,13 @@ pub async fn list_webhook_deliveries(
                error, created_at, updated_at
         from webhook_deliveries
         where ($1::text is null or guild_id = $1)
-        order by created_at desc
-        limit $2
+          and ($2::text is null or module_key = $2)
+        order by created_at desc, id desc
+        limit $3
         "#,
     )
     .bind(guild_id)
+    .bind(module_key)
     .bind(bounded_limit)
     .fetch_all(pool)
     .await
@@ -3592,6 +3859,8 @@ pub async fn get_webhook_delivery_private(
                w.status as webhook_status
         from webhook_deliveries d
         left join webhooks w on w.id = d.webhook_id
+                            and w.guild_id = d.guild_id
+                            and w.channel_id = d.channel_id
         where d.id = $1
         "#,
     )
@@ -3603,6 +3872,27 @@ pub async fn get_webhook_delivery_private(
     Ok(delivery)
 }
 
+/// Reserve a non-idempotent POST before sending. If the process loses its
+/// acknowledgement, a later attempt must reconcile it instead of posting twice.
+pub async fn begin_webhook_post(pool: &PgPool, id: Uuid, job: &ClaimedJob) -> Result<bool> {
+    let result = sqlx::query(
+        r#"
+        update webhook_deliveries
+        set status='sending', response_metadata=$3, updated_at=now()
+        where id=$1 and not dry_run and (
+            (status='queued' and (not response_metadata ? 'queued_job_id' or response_metadata->>'queued_job_id'=$2))
+            or (status='failed' and response_metadata->>'job_id'=$2
+                and response_metadata->>'terminal' is distinct from 'true')
+        )
+        "#,
+    )
+    .bind(id)
+    .bind(job.id.to_string())
+    .bind(json!({"job_id":job.id,"attempt":job.attempts,"operation":"send","started_at":Utc::now()}))
+    .execute(pool).await.context("failed to reserve webhook POST")?;
+    Ok(result.rows_affected() == 1)
+}
+
 pub async fn update_webhook_delivery_status(
     pool: &PgPool,
     id: Uuid,
@@ -3610,17 +3900,31 @@ pub async fn update_webhook_delivery_status(
 ) -> Result<Option<WebhookDeliveryRecord>> {
     let delivery = sqlx::query_as::<_, WebhookDeliveryRecord>(
         r#"
-        update webhook_deliveries
-        set status = $2,
-            dry_run = $3,
-            discord_message_id = $4,
-            response_metadata = $5,
-            error = $6,
-            updated_at = now()
-        where id = $1
-        returning id, webhook_id, guild_id, channel_id, module_key, idempotency_key,
-                  status, dry_run, discord_message_id, request_metadata, response_metadata,
-                  error, created_at, updated_at
+        with receipt as (
+            update webhook_deliveries
+            set status = $2,
+                dry_run = $3,
+                discord_message_id = $4,
+                response_metadata = $5,
+                error = $6,
+                updated_at = now()
+            where id = $1
+            returning id, webhook_id, guild_id, channel_id, module_key, idempotency_key,
+                      status, dry_run, discord_message_id, request_metadata, response_metadata,
+                      error, created_at, updated_at
+        ), finalized as (
+            update scheduled_announcements a
+            set status = r.status, updated_at = now()
+            from receipt r
+            where r.module_key = 'scheduled_announcements'
+              and r.status in ('sent','dry_run','blocked','failed')
+              and a.status in ('delivery_queued','dry_run_queued','blocked','failed')
+              and a.guild_id = r.guild_id and a.channel_id = r.channel_id
+              and a.id::text = r.request_metadata->>'scheduled_announcement_id'
+              and a.job_id::text = r.request_metadata->>'source_job_id'
+              and r.idempotency_key = 'scheduled-announcement:' || a.id::text
+        )
+        select * from receipt
         "#,
     )
     .bind(id)
@@ -3645,7 +3949,40 @@ pub async fn enqueue_webhook_delivery_job(
         .begin()
         .await
         .context("failed to begin webhook delivery enqueue transaction")?;
+    let job = enqueue_webhook_delivery_job_in_tx(&mut tx, delivery_id, actor_user_id).await?;
+    tx.commit()
+        .await
+        .context("failed to commit webhook delivery enqueue transaction")?;
+    Ok(job)
+}
 
+async fn active_webhook_delivery_job(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    delivery_id: Uuid,
+) -> Result<Option<JobRecord>> {
+    sqlx::query_as::<_, JobRecord>(
+        r#"
+        select id, job_kind, payload, status, priority, run_at, attempts, max_attempts,
+               locked_by, locked_at, last_error, created_at, updated_at
+        from jobs
+        where job_kind = $1 and status in ('queued', 'running')
+          and payload->>'delivery_id' = $2
+        order by created_at desc
+        limit 1
+        "#,
+    )
+    .bind(WEBHOOK_DELIVERY_JOB_KIND)
+    .bind(delivery_id.to_string())
+    .fetch_optional(&mut **tx)
+    .await
+    .context("failed to check for an active webhook job")
+}
+
+async fn enqueue_webhook_delivery_job_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    delivery_id: Uuid,
+    actor_user_id: Option<&str>,
+) -> Result<Option<JobRecord>> {
     let delivery = sqlx::query_as::<_, WebhookDeliveryRecord>(
         r#"
         select id, webhook_id, guild_id, channel_id, module_key, idempotency_key,
@@ -3657,16 +3994,21 @@ pub async fn enqueue_webhook_delivery_job(
         "#,
     )
     .bind(delivery_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .context("failed to lock webhook delivery for enqueue")?;
 
     let Some(delivery) = delivery else {
-        tx.rollback()
-            .await
-            .context("failed to rollback missing delivery transaction")?;
         return Ok(None);
     };
+
+    if delivery.status == "sent" {
+        bail!("webhook delivery {delivery_id} has already been sent");
+    }
+    // Fresh receipts can already say 'queued'. The actual job is authoritative.
+    if let Some(job) = active_webhook_delivery_job(tx, delivery_id).await? {
+        return Ok(Some(job));
+    }
 
     let job = sqlx::query_as::<_, JobRecord>(
         r#"
@@ -3678,7 +4020,7 @@ pub async fn enqueue_webhook_delivery_job(
     )
     .bind(WEBHOOK_DELIVERY_JOB_KIND)
     .bind(json!({ "delivery_id": delivery_id.to_string() }))
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .context("failed to enqueue webhook delivery job")?;
 
@@ -3701,12 +4043,12 @@ pub async fn enqueue_webhook_delivery_job(
     )
     .bind(delivery_id)
     .bind(queue_metadata)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .context("failed to mark webhook delivery queued")?;
 
     audit_webhook_delivery(
-        &mut tx,
+        tx,
         &delivery,
         actor_user_id,
         "webhook_delivery.enqueue",
@@ -3714,9 +4056,6 @@ pub async fn enqueue_webhook_delivery_job(
     )
     .await?;
 
-    tx.commit()
-        .await
-        .context("failed to commit webhook delivery enqueue transaction")?;
     Ok(Some(job))
 }
 
@@ -3815,6 +4154,16 @@ pub async fn set_translation_route_enabled(
     enabled: bool,
     actor_user_id: Option<&str>,
 ) -> Result<Option<TranslationRouteRecord>> {
+    set_translation_route_enabled_scoped(pool, None, id, enabled, actor_user_id).await
+}
+
+pub async fn set_translation_route_enabled_scoped(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    id: Uuid,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<TranslationRouteRecord>> {
     let mut tx = pool
         .begin()
         .await
@@ -3824,13 +4173,14 @@ pub async fn set_translation_route_enabled(
         update translation_routes
         set enabled = $2,
             updated_at = now()
-        where id = $1
+        where id = $1 and ($3::text is null or guild_id = $3)
         returning id, guild_id, source_channel_id, target_channel_id, source_language,
                   target_language, enabled, webhook_id, created_at, updated_at
         "#,
     )
     .bind(id)
     .bind(enabled)
+    .bind(guild_id)
     .fetch_optional(&mut *tx)
     .await
     .context("failed to update translation route")?;
@@ -4142,6 +4492,16 @@ pub async fn set_translation_group_enabled(
     enabled: bool,
     actor_user_id: Option<&str>,
 ) -> Result<Option<TranslationGroupRecord>> {
+    set_translation_group_enabled_scoped(pool, None, id, enabled, actor_user_id).await
+}
+
+pub async fn set_translation_group_enabled_scoped(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    id: Uuid,
+    enabled: bool,
+    actor_user_id: Option<&str>,
+) -> Result<Option<TranslationGroupRecord>> {
     let mut tx = pool
         .begin()
         .await
@@ -4151,12 +4511,13 @@ pub async fn set_translation_group_enabled(
         update translation_groups
         set enabled = $2,
             updated_at = now()
-        where id = $1
+        where id = $1 and ($3::text is null or guild_id = $3)
         returning id, guild_id, name, enabled, created_at, updated_at
         "#,
     )
     .bind(id)
     .bind(enabled)
+    .bind(guild_id)
     .fetch_optional(&mut *tx)
     .await
     .context("failed to update translation group")?;
@@ -4260,7 +4621,7 @@ pub async fn record_translation_group_test_delivery(
 pub async fn record_translation_fanout_delivery(
     pool: &PgPool,
     draft: TranslationFanoutDeliveryDraft<'_>,
-) -> Result<TranslationFanoutDeliveryRecord> {
+) -> Result<Option<TranslationFanoutDeliveryRecord>> {
     ensure_guild(pool, draft.guild_id).await?;
 
     let delivery_status = if draft.dry_run {
@@ -4272,7 +4633,14 @@ pub async fn record_translation_fanout_delivery(
         .begin()
         .await
         .context("failed to begin translation fanout transaction")?;
-    let translation_delivery_id = sqlx::query_scalar::<_, Uuid>(
+    // Serialize gateway replays for this target. The next statement sees any
+    // receipt committed by the previous holder under PostgreSQL READ COMMITTED.
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(draft.idempotency_key)
+        .execute(&mut *tx)
+        .await
+        .context("failed to lock translation fanout key")?;
+    let Some(translation_delivery_id) = sqlx::query_scalar::<_, Uuid>(
         r#"
         insert into translation_deliveries (
             route_id,
@@ -4286,7 +4654,12 @@ pub async fn record_translation_fanout_delivery(
             status,
             dry_run
         )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+        where not exists (
+            select 1 from translation_deliveries
+            where guild_id = $3 and source_channel_id = $4 and source_message_id = $5
+              and target_channel_id = $6 and target_language = $8
+        )
         returning id
         "#,
     )
@@ -4300,9 +4673,13 @@ pub async fn record_translation_fanout_delivery(
     .bind(draft.target_language)
     .bind(delivery_status)
     .bind(draft.dry_run)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .context("failed to record translation fanout delivery")?;
+    .context("failed to record translation fanout delivery")?
+    else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
 
     let webhook_delivery_id = sqlx::query_scalar::<_, Uuid>(
         r#"
@@ -4371,21 +4748,20 @@ pub async fn record_translation_fanout_delivery(
     .await
     .context("failed to record translation webhook delivery")?;
 
+    let job =
+        enqueue_webhook_delivery_job_in_tx(&mut tx, webhook_delivery_id, draft.source_author_id)
+            .await?
+            .context("new translation webhook receipt disappeared before enqueue")?;
     tx.commit()
         .await
         .context("failed to commit translation fanout transaction")?;
 
-    let webhook_delivery_job_id =
-        enqueue_webhook_delivery_job(pool, webhook_delivery_id, draft.source_author_id)
-            .await?
-            .map(|job| job.id);
-
-    Ok(TranslationFanoutDeliveryRecord {
+    Ok(Some(TranslationFanoutDeliveryRecord {
         translation_delivery_id,
         webhook_delivery_id,
-        webhook_delivery_job_id,
+        webhook_delivery_job_id: Some(job.id),
         dry_run: draft.dry_run,
-    })
+    }))
 }
 
 pub async fn list_translation_deliveries(
@@ -4446,14 +4822,8 @@ pub async fn enqueue_translation_delivery_job(
         return Ok(None);
     };
 
-    match translation_delivery.status.as_str() {
-        "queued" | "dry_run_queued" => {
-            bail!("translation delivery {translation_delivery_id} is already queued");
-        }
-        "sent" => {
-            bail!("translation delivery {translation_delivery_id} has already been sent");
-        }
-        _ => {}
+    if translation_delivery.status == "sent" {
+        bail!("translation delivery {translation_delivery_id} has already been sent");
     }
 
     let webhook_delivery = sqlx::query_as::<_, WebhookDeliveryRecord>(
@@ -4483,6 +4853,12 @@ pub async fn enqueue_translation_delivery_job(
             "paired webhook delivery {} has already been sent",
             webhook_delivery.id
         );
+    }
+    if active_webhook_delivery_job(&mut tx, webhook_delivery.id)
+        .await?
+        .is_some()
+    {
+        bail!("translation delivery {translation_delivery_id} is already queued");
     }
 
     let job = sqlx::query_as::<_, JobRecord>(
@@ -4597,6 +4973,29 @@ pub async fn list_message_links(
     .context("failed to list message links")?;
 
     Ok(links)
+}
+
+pub async fn is_translation_target(
+    pool: &PgPool,
+    guild_id: &str,
+    channel_id: &str,
+    message_id: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        r#"
+        select exists (
+            select 1 from message_links
+            where guild_id = $1 and module_key = 'translation' and relation = 'translation'
+              and linked_channel_id = $2 and linked_message_id = $3
+        )
+        "#,
+    )
+    .bind(guild_id)
+    .bind(channel_id)
+    .bind(message_id)
+    .fetch_one(pool)
+    .await
+    .context("failed to check for a translated message")
 }
 
 pub async fn get_translation_reply_link(
@@ -5223,8 +5622,8 @@ pub async fn enqueue_event_source_ingest_job(
     Ok(Some(job))
 }
 
-pub async fn record_event_source_run(
-    pool: &PgPool,
+pub async fn record_event_source_run<'c>(
+    pool: impl sqlx::PgExecutor<'c>,
     event_source_id: Uuid,
     status: &str,
     error: Option<&str>,
@@ -5251,17 +5650,51 @@ pub async fn insert_events_from_source(
     source: &EventSourceRecord,
     drafts: &[EventDraft],
     actor_user_id: Option<&str>,
-) -> Result<Vec<EventRecord>> {
+) -> Result<(Uuid, Vec<EventRecord>)> {
     let mut tx = pool
         .begin()
         .await
         .context("failed to begin event ingest transaction")?;
     let mut records = Vec::with_capacity(drafts.len());
 
+    // Serialize duplicate polls and recheck an in-flight pause after parsing.
+    let enabled: Option<bool> = sqlx::query_scalar(
+        "select enabled from event_sources where id=$1 and guild_id=$2 for update",
+    )
+    .bind(source.id)
+    .bind(&source.guild_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if enabled != Some(true) {
+        bail!("event source is paused or no longer available");
+    }
+
     for draft in drafts {
+        // Recurrences may share a UID. Keep the same event and instance IDs for
+        // each repeated source/UID/start triple so RSVP and post links survive.
+        let external_id = draft
+            .external_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let previous: Option<Uuid> = if let Some(key) = external_id {
+            sqlx::query_scalar(
+                "select id from events where guild_id=$1 and event_source_id=$2
+                   and external_id=$3 and starts_at=$4 order by created_at,id limit 1 for update",
+            )
+            .bind(&source.guild_id)
+            .bind(source.id)
+            .bind(key)
+            .bind(draft.starts_at)
+            .fetch_optional(&mut *tx)
+            .await?
+        } else {
+            None
+        };
         let event = sqlx::query_as::<_, EventRecord>(
             r#"
             insert into events (
+                id,
                 guild_id,
                 event_source_id,
                 external_id,
@@ -5272,28 +5705,38 @@ pub async fn insert_events_from_source(
                 location,
                 metadata
             )
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            values (coalesce($10,gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,$9)
+            on conflict (id) do update
+            set title=excluded.title, description=excluded.description,
+                ends_at=excluded.ends_at, location=excluded.location,
+                metadata=excluded.metadata, updated_at=now()
             returning id, guild_id, event_source_id, external_id, title, description,
                       starts_at, ends_at, location, metadata, created_at, updated_at
             "#,
         )
         .bind(&source.guild_id)
         .bind(source.id)
-        .bind(&draft.external_id)
+        .bind(external_id)
         .bind(&draft.title)
         .bind(&draft.description)
         .bind(draft.starts_at)
         .bind(draft.ends_at)
         .bind(&draft.location)
         .bind(&draft.metadata)
+        .bind(previous)
         .fetch_one(&mut *tx)
         .await
         .context("failed to insert event")?;
 
         sqlx::query(
             r#"
+            with revised as (
+                update event_instances set ends_at=$3, updated_at=now()
+                where event_id=$1 and starts_at=$2
+                returning id
+            )
             insert into event_instances (event_id, starts_at, ends_at, status)
-            values ($1, $2, $3, 'scheduled')
+            select $1, $2, $3, 'scheduled' where not exists (select from revised)
             "#,
         )
         .bind(event.id)
@@ -5320,10 +5763,13 @@ pub async fn insert_events_from_source(
     .await
     .context("failed to audit event ingest")?;
 
+    // A success marker and its event instances form one unit. A failed
+    // marker must not let a retry duplicate the events it was recording.
+    let run_id = record_event_source_run(&mut *tx, source.id, "succeeded", None).await?;
     tx.commit()
         .await
         .context("failed to commit event ingest transaction")?;
-    Ok(records)
+    Ok((run_id, records))
 }
 
 pub async fn list_event_summaries(
@@ -5347,7 +5793,9 @@ pub async fn list_event_summaries(
         from events e
         join event_instances i on i.event_id = e.id
         where e.guild_id = $1
-        order by i.starts_at asc
+        order by (i.starts_at < now()),
+                 case when i.starts_at >= now() then i.starts_at end,
+                 i.starts_at desc, e.created_at desc, i.id
         limit 100
         "#,
     )
@@ -5389,37 +5837,47 @@ pub async fn get_event_summary(pool: &PgPool, id: Uuid) -> Result<Option<EventSu
     Ok(event)
 }
 
-pub async fn record_event_post(
+/// Enqueue an immediate announcement with its two linked receipts. The
+/// delivery worker must never observe a job without the matching event post.
+pub async fn queue_event_announcement(
     pool: &PgPool,
-    event_instance_id: Option<Uuid>,
-    channel_id: &str,
-    webhook_delivery_id: Option<Uuid>,
-    status: &str,
-    dry_run: bool,
-) -> Result<Uuid> {
-    let id = sqlx::query_scalar::<_, Uuid>(
+    instance_id: Uuid,
+    draft: WebhookDeliveryDraft<'_>,
+    actor_user_id: Option<&str>,
+) -> Result<(Uuid, Uuid, JobRecord)> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("failed to start event announcement")?;
+    let guild_id = draft.guild_id;
+    let channel_id = draft.channel_id;
+    let dry_run = draft.dry_run;
+    let delivery_id = insert_webhook_delivery(&mut *tx, draft).await?;
+    let post_id = sqlx::query_scalar::<_, Uuid>(
         r#"
-        insert into event_posts (
-            event_instance_id,
-            channel_id,
-            webhook_delivery_id,
-            status,
-            dry_run
-        )
-        values ($1, $2, $3, $4, $5)
+        insert into event_posts (event_instance_id, channel_id, webhook_delivery_id, status, dry_run)
+        select i.id, $2, $3, $4, $5
+        from event_instances i join events e on e.id = i.event_id
+        where i.id = $1 and e.guild_id = $6
         returning id
         "#,
     )
-    .bind(event_instance_id)
+    .bind(instance_id)
     .bind(channel_id)
-    .bind(webhook_delivery_id)
-    .bind(status)
+    .bind(delivery_id)
+    .bind(if dry_run { "dry_run_queued" } else { "queued" })
     .bind(dry_run)
-    .fetch_one(pool)
+    .bind(guild_id)
+    .fetch_one(&mut *tx)
     .await
     .context("failed to record event post")?;
-
-    Ok(id)
+    let job = enqueue_webhook_delivery_job_in_tx(&mut tx, delivery_id, actor_user_id)
+        .await?
+        .context("event delivery disappeared before enqueue")?;
+    tx.commit()
+        .await
+        .context("failed to commit event announcement")?;
+    Ok((post_id, delivery_id, job))
 }
 
 pub async fn materialize_event_post_webhook_delivery(
@@ -5953,7 +6411,13 @@ pub async fn materialize_automod_moderation_action(
     .fetch_one(&mut *tx)
     .await
     .context("failed to link automod-created moderation action job")?;
-    audit_moderation_action(&mut tx, &action, "moderation.action.record_from_automod").await?;
+    audit_moderation_action(
+        &mut tx,
+        &action,
+        "moderation.action.record_from_automod",
+        None,
+    )
+    .await?;
 
     sqlx::query(
         r#"
@@ -6146,15 +6610,24 @@ pub async fn list_moderation_cases(
 }
 
 pub async fn get_moderation_case(pool: &PgPool, id: i64) -> Result<Option<ModerationCaseRecord>> {
+    get_moderation_case_scoped(pool, None, id).await
+}
+
+pub async fn get_moderation_case_scoped(
+    pool: &PgPool,
+    guild_id: Option<&str>,
+    id: i64,
+) -> Result<Option<ModerationCaseRecord>> {
     let case = sqlx::query_as::<_, ModerationCaseRecord>(
         r#"
         select id, guild_id, target_user_id, moderator_user_id, case_kind, status,
                reason, metadata, created_at, updated_at
         from moderation_cases
-        where id = $1
+        where id = $1 and ($2::text is null or guild_id = $2)
         "#,
     )
     .bind(id)
+    .bind(guild_id)
     .fetch_optional(pool)
     .await
     .context("failed to get moderation case")?;
@@ -6322,7 +6795,13 @@ pub async fn record_moderation_action(
         action
     };
 
-    audit_moderation_action(&mut tx, &action, "moderation.action.record").await?;
+    audit_moderation_action(
+        &mut tx,
+        &action,
+        "moderation.action.record",
+        draft.actor_user_id,
+    )
+    .await?;
 
     tx.commit()
         .await
@@ -6395,7 +6874,7 @@ pub async fn update_moderation_action_status(
     .context("failed to update moderation action status")?;
 
     if let Some(action) = action.as_ref() {
-        audit_moderation_action(&mut tx, action, "moderation.action.execute").await?;
+        audit_moderation_action(&mut tx, action, "moderation.action.execute", None).await?;
     }
 
     tx.commit()
@@ -7231,6 +7710,7 @@ pub async fn update_role_panel(
         r#"
         update role_panels
         set channel_id = $2,
+            message_id = case when channel_id is not distinct from $2 then message_id end,
             title = $3,
             enabled = $4,
             updated_at = now()
@@ -7276,31 +7756,25 @@ pub async fn materialize_role_panel_webhook_delivery(
     dry_run: bool,
     discord_message_id: Option<&str>,
 ) -> Result<u64> {
+    if status != "sent" || dry_run || discord_message_id.is_none() {
+        return Ok(0);
+    }
+    // A receipt can arrive after a pause or channel change. It can only
+    // attach to the original destination, and must never unpause the panel.
     let result = sqlx::query(
         r#"
-        update role_panels
-        set message_id = case
-                when $2 = 'sent' and $3 = false then coalesce($4, role_panels.message_id)
-                else role_panels.message_id
-            end,
-            enabled = case
-                when $2 = 'sent' and $3 = false then true
-                else role_panels.enabled
-            end,
-            updated_at = now()
-        from (
-            select (request_metadata->>'role_panel_id')::uuid as role_panel_id
-            from webhook_deliveries
-            where id = $1
-              and module_key = 'roles'
-              and request_metadata ? 'role_panel_id'
-        ) delivery
-        where role_panels.id = delivery.role_panel_id
+        update role_panels p
+        set message_id = d.discord_message_id, updated_at = now()
+        from webhook_deliveries d
+        where d.id = $1 and d.module_key = 'roles'
+          and d.status = 'sent' and not d.dry_run and d.discord_message_id = $2
+          and p.id::text = d.request_metadata->>'role_panel_id'
+          and p.guild_id = d.guild_id and p.channel_id = d.channel_id
+          and nullif(trim(p.message_id), '') is not distinct from
+              nullif(trim(d.request_metadata->>'target_discord_message_id'), '')
         "#,
     )
     .bind(webhook_delivery_id)
-    .bind(status)
-    .bind(dry_run)
     .bind(discord_message_id)
     .execute(pool)
     .await
@@ -10473,6 +10947,7 @@ async fn audit_moderation_action(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     record: &ModerationActionRecord,
     audit_action: &str,
+    actor_user_id: Option<&str>,
 ) -> Result<()> {
     let Some(guild_id) = record.guild_id.as_deref() else {
         return Ok(());
@@ -10482,7 +10957,7 @@ async fn audit_moderation_action(
         insert into audit_log (guild_id, actor_user_id, module_key, action, target_type, target_id, metadata)
         values (
             $1,
-            null,
+            $9,
             'moderation',
             $2,
             'moderation_action',
@@ -10505,6 +10980,7 @@ async fn audit_moderation_action(
     .bind(&record.status)
     .bind(record.dry_run)
     .bind(record.job_id.map(|id| id.to_string()))
+    .bind(actor_user_id)
     .execute(&mut **tx)
     .await
     .context("failed to audit moderation action")?;
@@ -11542,4 +12018,94 @@ async fn refresh_channel_translation_summary_in_tx(
     .context("failed to refresh channel translation summary")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../../tests/support/postgres.rs"]
+mod postgres;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[sqlx::test]
+    #[ignore = "requires the isolated TJARVIS_TEST_DATABASE_URL fixture"]
+    async fn manual_retry_can_claim_an_exhausted_job_once() -> Result<()> {
+        let pool = postgres::fixture_pool().await?;
+        let job = enqueue_job(
+            &pool,
+            NewJob {
+                job_kind: EVENT_SOURCE_INGEST_JOB_KIND,
+                payload: json!({}),
+                priority: 1,
+                run_at: Utc::now(),
+                max_attempts: 1,
+            },
+        )
+        .await?;
+        assert!(retry_job(&pool, job.id).await?.is_none());
+        let first = claim_next_job(&pool, "fixture").await?.unwrap();
+        assert!(retry_job(&pool, job.id).await?.is_none());
+        let dead = mark_job_failed(&pool, &first, "synthetic failure").await?;
+        assert_eq!(dead.status, "dead");
+        let retried = retry_job(&pool, job.id).await?.unwrap();
+        assert_eq!((retried.attempts, retried.max_attempts), (1, 2));
+        let next = claim_next_job(&pool, "fixture").await?.unwrap();
+        assert_eq!((next.id, next.attempts), (job.id, 2));
+        mark_job_succeeded(&pool, &next).await?;
+        assert!(retry_job(&pool, job.id).await?.is_none());
+        assert!(claim_next_job(&pool, "fixture").await?.is_none());
+        postgres::close_fixture(pool).await
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires the isolated TJARVIS_TEST_DATABASE_URL fixture"]
+    async fn webhook_enqueue_checks_target_and_reuses_only_active_jobs() -> Result<()> {
+        let pool = postgres::fixture_pool().await?;
+        ensure_guild(&pool, "101").await?;
+        let webhook = sqlx::query_scalar::<_, Uuid>(
+            "insert into webhooks (guild_id, channel_id, name, status)
+             values ('101', '201', 'fixture', 'active') returning id",
+        )
+        .fetch_one(&pool)
+        .await?;
+        for (guild, channel, expected) in [
+            ("101", "201", true),
+            ("101", "202", false),
+            ("102", "201", false),
+        ] {
+            let matched = get_matching_active_webhook(&pool, guild, channel, Some(webhook)).await?;
+            assert_eq!(matched.is_some(), expected);
+        }
+        let delivery_id = sqlx::query_scalar::<_, Uuid>(
+            "insert into webhook_deliveries (webhook_id, guild_id, channel_id, module_key, status)
+             values ($1, '101', '202', 'events', 'queued') returning id",
+        )
+        .bind(webhook)
+        .fetch_one(&pool)
+        .await?;
+        let receipt = get_webhook_delivery_private(&pool, delivery_id)
+            .await?
+            .unwrap();
+        assert!(receipt.webhook_status.is_none());
+        let job = enqueue_webhook_delivery_job(&pool, delivery_id, None)
+            .await?
+            .unwrap();
+        let running = claim_next_job(&pool, "fixture").await?.unwrap();
+        let same = enqueue_webhook_delivery_job(&pool, delivery_id, None)
+            .await?
+            .unwrap();
+        assert_eq!(job.id, running.id);
+        assert_eq!(same.id, job.id);
+        mark_job_succeeded(&pool, &running).await?;
+        sqlx::query("update webhook_deliveries set status = 'sent' where id = $1")
+            .bind(delivery_id)
+            .execute(&pool)
+            .await?;
+        assert!(enqueue_webhook_delivery_job(&pool, delivery_id, None)
+            .await
+            .is_err());
+        assert!(claim_next_job(&pool, "fixture").await?.is_none());
+        postgres::close_fixture(pool).await
+    }
 }

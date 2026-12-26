@@ -2,6 +2,8 @@ import Link from "next/link";
 import { ChevronDownIcon, RefreshCwIcon, SettingsIcon, TicketIcon, ShieldCheckIcon, ActivityIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import type { AdminSession } from "@/lib/admin-auth";
+import { sessionIdentity } from "./session-identity";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
@@ -12,23 +14,35 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-export function OwnerMenu() {
+export function OwnerMenu({ session, compact = false }: { session: AdminSession; compact?: boolean }) {
+  const account = sessionIdentity(session);
+  if (!account) return null;
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" className="gap-2 px-2.5">
-          <Avatar className="size-6">
-            <AvatarFallback className="text-[10px]">TJX</AvatarFallback>
+        <Button
+          variant="outline"
+          className="gap-2 px-2.5"
+          aria-label={`Account menu for ${account.name}`}
+          data-testid={compact ? "account-menu-compact" : "account-menu"}
+        >
+          <Avatar className="size-6" aria-hidden>
+            <AvatarFallback className="text-[10px]">{account.initials}</AvatarFallback>
           </Avatar>
-          <span className="font-semibold">TJX</span>
-          <ChevronDownIcon className="size-4 text-muted-foreground ml-1" />
+          {!compact && (
+            <>
+              <span className="max-w-28 truncate font-semibold" dir="auto">{account.name}</span>
+              <ChevronDownIcon className="size-4 text-muted-foreground ml-1" />
+            </>
+          )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="account-menu w-56">
         <DropdownMenuLabel className="font-normal">
           <div className="flex flex-col space-y-1">
-            <p className="text-sm font-medium leading-none">TJX</p>
-            <p className="text-xs leading-none text-muted-foreground">owner@tjarvis</p>
+            <p className="text-sm font-medium wrap-anywhere" dir="auto">{account.name}</p>
+            <p className="text-xs text-muted-foreground">{account.role} · {account.label}</p>
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -46,9 +60,9 @@ export function OwnerMenu() {
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <Link href="/admin/roles">
+          <Link href="/admin/settings">
             <ShieldCheckIcon className="mr-2 size-4" />
-            <span>RBAC & Roles</span>
+            <span>Access and roles</span>
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>

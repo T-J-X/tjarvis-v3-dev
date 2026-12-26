@@ -5,6 +5,7 @@ import type { AdminSession } from "@/lib/admin-auth";
 import { primaryAreas } from "@/components/data/modules-data";
 import { primaryActive } from "@/components/data/route-helpers";
 import { StatusPill } from "@/components/shared/status";
+import { usePublishingStatus } from "@/components/shared/api-health-provider";
 import { DiscordSessionButton } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { OwnerMenu } from "@/components/shell/owner-menu";
@@ -22,6 +23,7 @@ export function MobileAppBar({
   returnTo: string;
   isSessionFetching: boolean;
 }) {
+  const publishing = usePublishingStatus();
   return (
     <header className={styles.appBar}>
       <ModuleDrawer overview={overview} trigger="menu" />
@@ -29,8 +31,8 @@ export function MobileAppBar({
         <strong>TJARVIS V3</strong>
         <span>{overview.guildName}</span>
       </Link>
-      <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
-        {overview.writeMode === "live" ? "Live" : "Test"}
+      <StatusPill state={publishing.state} title={publishing.detail}>
+        {publishing.state === "live" ? "Live" : publishing.state === "test-mode" ? "Test" : publishing.label}
       </StatusPill>
       <DiscordSessionButton
         overview={overview}
@@ -39,7 +41,7 @@ export function MobileAppBar({
         isFetching={isSessionFetching}
         compact
       />
-      <OwnerMenu />
+      <OwnerMenu session={session} compact />
     </header>
   );
 }

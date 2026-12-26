@@ -203,6 +203,7 @@ pub fn plan_route_delivery(
 ) -> Option<TranslationDeliveryPlan> {
     if !route.enabled
         || route.source_channel_id != source_channel_id
+        || route.target_channel_id == source_channel_id
         || should_ignore_message(context)
     {
         return None;
@@ -267,6 +268,14 @@ mod tests {
         assert_eq!(plan.target_channel_id, "fr");
         assert!(plan.dry_run);
         assert!(plan_route_delivery(&route, "de", &MessageContext::user_message(), true).is_none());
+
+        let self_route = TranslationRoute {
+            target_channel_id: "en".to_owned(),
+            ..route
+        };
+        assert!(
+            plan_route_delivery(&self_route, "en", &MessageContext::user_message(), true).is_none()
+        );
     }
 
     #[test]

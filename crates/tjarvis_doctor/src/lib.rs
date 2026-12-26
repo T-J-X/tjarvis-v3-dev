@@ -94,6 +94,14 @@ impl DoctorReport {
     }
 }
 
+/// Scope Discord guild and command checks to the selected server. Keep the
+/// instance's configured development guild for CLI diagnostics only.
+pub async fn run_for_guild(config: &AppConfig, pool: &PgPool, guild_id: &str) -> DoctorReport {
+    let mut scoped = config.clone();
+    scoped.discord.dev_guild_id = Some(guild_id.to_owned());
+    run_initial(&scoped, pool).await
+}
+
 pub async fn run_initial(config: &AppConfig, pool: &PgPool) -> DoctorReport {
     let mut checks = Vec::new();
 
@@ -307,10 +315,25 @@ pub fn discord_invite_url(application_id: &str) -> Option<String> {
     ))
 }
 
-pub fn live_webhook_blockers(config: &AppConfig) -> Vec<String> {
-    let mut blockers = Vec::new();
+pub fn write_mode_blocker(config: &AppConfig, live_allowed: bool) -> Option<&'static str> {
     if !config.write_mode.allows_live_writes() {
-        blockers.push("TJARVIS write mode is Test mode".to_owned());
+        Some("TJARVIS_WRITE_MODE is dry_run (Test mode)")
+    } else if !live_allowed {
+        Some("guild runtime write mode is Test mode")
+    } else {
+        None
+    }
+}
+
+pub fn live_webhook_blockers(config: &AppConfig) -> Vec<String> {
+    guild_webhook_blockers(config, true)
+}
+
+/// A guild preference can restrict daemon writes, never remove a Doctor blocker.
+pub fn guild_webhook_blockers(config: &AppConfig, live_allowed: bool) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if let Some(blocker) = write_mode_blocker(config, live_allowed) {
+        blockers.push(blocker.to_owned());
     }
     if config.discord.token.is_none() {
         blockers.push("DISCORD_TOKEN is not configured".to_owned());
@@ -765,5 +788,23 @@ mod tests {
         assert!(blockers
             .iter()
             .any(|item| item.contains("TJARVIS_WEBHOOK_TOKEN_KEY")));
+    }
+
+    #[test]
+    fn guild_live_preference_cannot_remove_doctor_blockers() {
+        let mut config = AppConfig::from_source(|_| None).unwrap();
+        assert_eq!(
+            guild_webhook_blockers(&config, true),
+            live_webhook_blockers(&config)
+        );
+
+        config.write_mode = tjarvis_core::WriteMode::Live;
+        let blockers = guild_webhook_blockers(&config, false);
+        assert!(blockers.iter().any(|item| item.contains("guild runtime")));
+        assert!(blockers.iter().any(|item| item.contains("DISCORD_TOKEN")));
+        assert_eq!(
+            guild_webhook_blockers(&config, true),
+            live_webhook_blockers(&config)
+        );
     }
 }

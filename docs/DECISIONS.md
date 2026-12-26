@@ -32,27 +32,33 @@ The private admin surface is Rust-rendered through `tjarvis_ui` using Leptos SSR
 
 ## Backup API
 
-The HTTP backup create endpoint enqueues a durable PostgreSQL `backup.create` job instead of doing a synchronous dump in the request path. `tjarvisd` owns job execution through `tjarvis_jobs`, records attempts/results in PostgreSQL, and the daemon image installs `postgresql-client` so backup creation/verification work inside Compose.
+The HTTP backup endpoint enqueues a durable PostgreSQL `backup.create` job. The worker and CLI share one implementation. Both use the configured database, verify the archive before publishing it and keep credentials out of command-line arguments. The non-root daemon image includes PostgreSQL 18 client tools.
 
-For local host development where `pg_dump` or `pg_restore` may not be installed, the backup worker falls back to `docker exec tjarvis-v3-postgres-1` when Docker is available.
+A missing local tool can use the verified development Compose instance only when its database, user, explicit loopback endpoint and container identity match. Command failures never switch databases. See [the backup guide](BACKUP_RESTORE.md).
 
 ## Webhook Delivery Jobs
 
 Webhook sends are modeled receipt-first through `webhook_deliveries`. The `webhook.delivery` job reprocesses a durable receipt rather than accepting ad-hoc send payloads, so operators can audit the original request, queue/retry it, and inspect the final status from PostgreSQL.
 
-Dry-run receipts remain dry-run even if the daemon is later started in live mode. Live worker sends require an existing stored webhook, sealed token material, `TJARVIS_WRITE_MODE=live`, `DISCORD_TOKEN`, and `TJARVIS_WEBHOOK_TOKEN_KEY`.
+Dry-run receipts remain dry-run even after a mode change. The global and guild switches must both explicitly allow Live. The worker checks guild and module state, target ownership and the active webhook again before delivery. Browser Test actions can restrict execution further. No client request can raise the daemon's write limit.
+
+A non-idempotent webhook POST takes a durable reservation. An unreadable acknowledgement, lost reply or server-side failure can follow an accepted message. The worker marks the receipt for reconciliation and stops automatic replay. A confirmed rate limit or connection failure may retry within the job budget. Review the destination before explicitly enqueuing an uncertain delivery. A completed worker job may therefore have a failed or blocked delivery receipt.
 
 ## Event Source Ingest Jobs
 
 Event feed polling is modeled as `events.source.ingest` jobs against durable `event_sources`. The worker reads source-owned configuration (`payload`, `feed_payload`, `url`, or `feed_url`), records every attempt in `event_source_runs`, and inserts normalized events through the same PostgreSQL path as manual ingest.
 
-The first worker slice intentionally performs source ingest only. Event reminders and live announcement sends remain separate jobs so each external write has its own receipt and retry boundary.
+Ingestion locks the enabled source and commits its run, event records and instances as one transaction. For a nonempty external ID or ICS UID, the source and start instant identify a repeated occurrence. Re-import updates it in place, preserving links to posts and RSVPs. Different start times remain distinct. Entries without IDs remain independent. Preview is read-only. Reminder and announcement delivery use separate jobs.
+
+Recurring materialization links occurrences to dispatch jobs and the next top-up in one transaction. A superseded job cannot replace the current chain. A missing legacy link is repaired only when no matching unlinked announcement is present. Otherwise the worker records `events.series.repair_required` for an operator and leaves both records untouched. Pausing a series gates both dispatch and final delivery.
 
 ## Scheduled Announcement Dispatch Jobs
 
 Scheduled announcements use a two-step job boundary. `scheduled.announcement.dispatch` owns due-time evaluation and creates a durable `webhook_deliveries` receipt, while `webhook.delivery` owns the final dry-run/live send result.
 
-This keeps schedule state, audit rows, delivery receipts, and retry behavior inspectable in PostgreSQL. Announcements without a linked `webhook_id`, or with active Doctor live webhook blockers, intentionally create dry-run deliveries instead of attempting Discord writes.
+For one-off announcements and event reminders, the dispatch job carries the Test restriction from enqueue. A later mode change can disarm a Live request. It cannot promote a Test request. The dispatcher verifies the owning job ID while holding the schedule row lock. Recurring series still evaluate each occurrence when due. Pre-existing jobs without a mode field keep their previous dispatch-time behavior.
+
+This keeps schedule state, audit rows, delivery receipts, and retry behavior inspectable in PostgreSQL. The worker uses the specified webhook or the active identity for the selected channel. Without a usable target or with a Doctor blocker the worker records a dry run. The final receipt updates the source schedule only if the original job, guild, channel and announcement ID still match.
 
 ## Discord Command Registration
 
@@ -62,7 +68,7 @@ The initial operator catalog is intentionally small and high-signal: status, Doc
 
 ## Doctor Reporting
 
-`tjarvis_doctor::run_initial` is the shared readiness report for HTTP, slash command, and CLI operator paths. CLI output prints check keys, status, messages, and fix hints, while never printing secrets.
+Guild-specific checks use `tjarvis_doctor::run_for_guild`. Instance-only checks use `tjarvis_doctor::run_initial`. CLI output prints check keys, status, messages, and fix hints, while never printing secrets.
 
 ## Discord Test Server Preflight
 

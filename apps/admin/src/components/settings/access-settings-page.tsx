@@ -8,9 +8,10 @@ import type { AdminOverview } from "@/lib/admin-types";
 import { cn } from "@/lib/utils";
 import {
   type AdminApiResult,
+  type AdminRbacPolicy,
   type DiscordRoleRecord,
+  discordRolesQuery,
   getAdminRbac,
-  getDiscordRoles,
   updateAdminRbac,
 } from "@/lib/admin-api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,6 +21,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { StatusPill } from "@/components/shared/status";
 import { ToastBridge } from "@/components/shared/toast-bridge";
+import { sessionIdentity } from "@/components/shell/session-identity";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 
@@ -33,9 +35,8 @@ export function AccessSettingsPage({
   session: AdminSession;
 }) {
   const queryClient = useQueryClient();
-  const isPristineForm = React.useRef(true);
-  const [selectedRoleIds, setSelectedRoleIds] = React.useState<string[]>([]);
-  const [ownerBypass, setOwnerBypass] = React.useState(true);
+  const account = sessionIdentity(session);
+  const [draft, setDraft] = React.useState<AdminRbacPolicy | null>(null);
 
   const policyQuery = useQuery({
     queryKey: ["admin-rbac-policy", overview.guildId],
@@ -43,18 +44,13 @@ export function AccessSettingsPage({
     staleTime: 20_000,
     retry: false,
   });
-  const rolesQuery = useQuery({
-    queryKey: ["discord-roles", overview.guildId],
-    queryFn: () => getDiscordRoles(overview.guildId),
-    staleTime: 60_000,
-    retry: false,
-  });
+  const rolesQuery = useQuery(discordRolesQuery(overview.guildId));
 
   const policy = policyQuery.data?.ok ? policyQuery.data.payload : null;
   const roles = React.useMemo(() => {
     const rows = rolesQuery.data?.ok ? rolesQuery.data.payload?.roles ?? [] : [];
     return rows
-      .filter((role) => !role.is_deleted)
+      .filter((role) => !role.is_deleted && role.role_id !== overview.guildId)
       .sort((left, right) => {
         const byPosition = (right.position ?? 0) - (left.position ?? 0);
         if (byPosition !== 0) {
@@ -62,19 +58,12 @@ export function AccessSettingsPage({
         }
         return roleName(left).localeCompare(roleName(right));
       });
-  }, [rolesQuery.data]);
+  }, [overview.guildId, rolesQuery.data]);
 
-  React.useEffect(() => {
-    if (!policy || !isPristineForm.current) {
-      return;
-    }
-    setSelectedRoleIds(policy.roleIds);
-    setOwnerBypass(policy.ownerBypass);
-  }, [policy]);
-
-  const isDirty = policy
-    ? ownerBypass !== policy.ownerBypass || !sameStringSet(selectedRoleIds, policy.roleIds)
-    : selectedRoleIds.length > 0 || !ownerBypass;
+  const selectedRoleIds = draft?.roleIds ?? policy?.roleIds ?? [];
+  const ownerBypass = draft?.ownerBypass ?? policy?.ownerBypass ?? false;
+  const wouldLockOut = Boolean(policy && !ownerBypass && !roles.some((role) => selectedRoleIds.includes(role.role_id)));
+  const isDirty = policy && (ownerBypass !== policy.ownerBypass || !sameStringSet(selectedRoleIds, policy.roleIds));
 
   const savePolicy = useMutation({
     mutationFn: () =>
@@ -85,8 +74,13 @@ export function AccessSettingsPage({
         actor_user_id: session.user_id,
       }),
     onSuccess: async (result) => {
-      if (result.ok) {
-        isPristineForm.current = true;
+      if (result.ok && result.payload) {
+        const { guild_id, value } = result.payload.setting;
+        queryClient.setQueryData(["admin-rbac-policy", guild_id], {
+          ...result,
+          payload: { guildId: guild_id, roleIds: value.role_ids, ownerBypass: value.owner_bypass },
+        });
+        setDraft(null);
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["admin-rbac-policy", overview.guildId] }),
           queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
@@ -101,22 +95,19 @@ export function AccessSettingsPage({
   const saveResult = savePolicy.data;
   const readState = policyQuery.data?.ok ? "ready" : policyQuery.data?.status === 401 ? "needs-proof" : "watch";
   const roleState = rolesQuery.data?.ok ? "ready" : rolesQuery.data?.status === 401 ? "needs-proof" : "watch";
-  const canWrite = session.authenticated && !savePolicy.isPending;
+  const canWrite = Boolean(session.authenticated && session.guild_id === overview.guildId && policy
+    && rolesQuery.data?.ok && !savePolicy.isPending);
 
   function setRole(roleId: string, selected: boolean) {
-    isPristineForm.current = false;
-    setSelectedRoleIds((current) => {
-      if (selected) {
-        return current.includes(roleId) ? current : [...current, roleId];
-      }
-      return current.filter((item) => item !== roleId);
-    });
+    if (!canWrite) return;
+    savePolicy.reset();
+    const roleIds = selected ? Array.from(new Set([...selectedRoleIds, roleId])) : selectedRoleIds.filter((id) => id !== roleId);
+    setDraft({ guildId: overview.guildId, roleIds, ownerBypass });
   }
 
   function resetPolicy() {
-    isPristineForm.current = true;
-    setSelectedRoleIds(policy?.roleIds ?? []);
-    setOwnerBypass(policy?.ownerBypass ?? true);
+    savePolicy.reset();
+    setDraft(null);
   }
 
   return (
@@ -134,11 +125,11 @@ export function AccessSettingsPage({
             <ShieldCheckIcon />
           </span>
           <span>
-            <strong>{session.authenticated ? session.username ?? "Signed in" : "Signed out"}</strong>
-            <small>{session.authenticated ? "Discord admin session" : "Save controls locked"}</small>
+            <strong dir="auto">{account?.name ?? "Signed out"}</strong>
+            <small>{account?.label ?? "Save controls locked"}</small>
           </span>
-          <StatusPill state={session.authenticated ? "ready" : "needs-proof"}>
-            {session.authenticated ? "Session ready" : "Login needed"}
+          <StatusPill state={account ? "ready" : "needs-proof"}>
+            {account ? "Session ready" : "Login needed"}
           </StatusPill>
         </div>
       </section>
@@ -156,19 +147,31 @@ export function AccessSettingsPage({
             </span>
             <span className={styles.summaryCell}>
               <b>Owner bypass</b>
-              <small>{ownerBypass ? "Allowed" : "Role-only"}</small>
+              <small>{!policy && !draft ? "—" : ownerBypass ? "Allowed" : "Role-only"}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Selected roles</b>
-              <small>{selectedRoleIds.length} role(s)</small>
+              <small>{!policy && !draft ? "—" : `${selectedRoleIds.length} role(s)`}</small>
             </span>
             <span className={styles.summaryCell}>
               <b>Data source</b>
               <small>{overview.apiMode === "rust" ? "Rust API" : "Preview"}</small>
             </span>
           </CardContent>
+          {wouldLockOut && (
+            <Alert className={styles.saveAlert} variant="destructive">
+              <AlertTitle>No one would be able to sign in with Discord</AlertTitle>
+              <AlertDescription>Allow owner bypass or select at least one synced admin role before saving.</AlertDescription>
+            </Alert>
+          )}
           <CardFooter className={cn("home-card-actions", styles.actions)}>
             <StatusPill state={readState}>{policyQuery.isFetching ? "Loading" : policyLabel(policyQuery.data)}</StatusPill>
+            {(!policyQuery.data?.ok || !rolesQuery.data?.ok) && (
+              <Button variant="outline" disabled={policyQuery.isFetching || rolesQuery.isFetching}
+                onClick={() => void Promise.all([policyQuery.refetch(), rolesQuery.refetch()])}>
+                Reload policy and roles
+              </Button>
+            )}
             <Button asChild variant="outline">
               <Link href="/admin/doctor">Open Doctor</Link>
             </Button>
@@ -183,24 +186,26 @@ export function AccessSettingsPage({
           <CardContent>
             <Field
               className={styles.ownerBypassField}
-              data-disabled={!session.authenticated}
+              data-disabled={!canWrite}
               orientation="horizontal"
             >
               <Checkbox
                 id="owner-bypass"
                 checked={ownerBypass}
-                disabled={!session.authenticated}
+                disabled={!canWrite}
                 onCheckedChange={(checked) => {
-                  isPristineForm.current = false;
-                  setOwnerBypass(checked === true);
+                  savePolicy.reset();
+                  setDraft({ guildId: overview.guildId, roleIds: selectedRoleIds, ownerBypass: checked === true });
                 }}
               />
               <FieldContent>
                 <FieldLabel htmlFor="owner-bypass">
-                  {ownerBypass ? "Owner bypass enabled" : "Owner bypass disabled"}
+                  {!policy && !draft ? "Owner bypass unavailable" : ownerBypass ? "Owner bypass enabled" : "Owner bypass disabled"}
                 </FieldLabel>
                 <FieldDescription>
-                  {session.is_owner ? "This session matches the owner account." : "Role match still controls this session."}
+                  {account?.developer
+                    ? "Developer sessions use a separate sign-in."
+                    : account && session.is_owner ? "This session matches the owner account." : "Role match controls administrator access."}
                 </FieldDescription>
               </FieldContent>
             </Field>
@@ -235,7 +240,7 @@ export function AccessSettingsPage({
                     return (
                       <Field
                         className={styles.roleField}
-                        data-disabled={!session.authenticated}
+                        data-disabled={!canWrite}
                         data-selected={selected}
                         key={role.role_id}
                         orientation="horizontal"
@@ -243,7 +248,7 @@ export function AccessSettingsPage({
                         <Checkbox
                           id={checkboxId}
                           checked={selected}
-                          disabled={!session.authenticated}
+                          disabled={!canWrite}
                           onCheckedChange={(checked) => setRole(role.role_id, checked === true)}
                         />
                         <FieldContent className={styles.roleFieldContent}>
@@ -259,7 +264,7 @@ export function AccessSettingsPage({
                       <EmptyMedia variant="icon">
                         <LockKeyholeIcon />
                       </EmptyMedia>
-                      <EmptyTitle>No cached roles</EmptyTitle>
+                      <EmptyTitle>{rolesQuery.data?.ok ? "No cached roles" : "Role cache unavailable"}</EmptyTitle>
                       <EmptyDescription>{policyStatusText(rolesQuery.data, "No cached roles are visible yet")}</EmptyDescription>
                     </EmptyHeader>
                   </Empty>
@@ -273,7 +278,7 @@ export function AccessSettingsPage({
               <RefreshCwIcon data-icon="inline-start" />
               Reset
             </Button>
-            <Button disabled={!canWrite || !isDirty || savePolicy.isPending} onClick={() => savePolicy.mutate()}>
+            <Button disabled={!canWrite || !isDirty || wouldLockOut || savePolicy.isPending} onClick={() => savePolicy.mutate()}>
               {savePolicy.isPending ? "Saving..." : "Save RBAC"}
             </Button>
           </CardFooter>

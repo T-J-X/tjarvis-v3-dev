@@ -1,3 +1,4 @@
+import { SessionUnavailable } from "@/app/admin/session-unavailable";
 import { ControlMapShell } from "@/components/control-map-shell";
 import {
   adminRouteReturnTo,
@@ -19,5 +20,6 @@ export default async function AdminRoutePage({ params, searchParams }: AdminRout
   const query = (await searchParams) ?? {};
   const session = await requireServerAdminSession(adminRouteReturnTo(route, query));
 
+  if (!session) return <SessionUnavailable />;
   return <ControlMapShell route={route.join("/")} initialSession={session} />;
 }

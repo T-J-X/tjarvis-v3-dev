@@ -17,7 +17,7 @@ use serenity::{
         channel::{Message, Reaction},
         gateway::{GatewayIntents, Ready},
         guild::Member,
-        id::GuildId,
+        id::{GuildId, UserId},
         user::User,
         Permissions,
     },
@@ -214,6 +214,7 @@ impl DiscordRestClient {
     pub fn new(bot_token: String) -> Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent("tjarvis-v3-discord/0.1")
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
             .context("failed to build Discord REST client")?;
@@ -253,7 +254,7 @@ impl DiscordRestClient {
         let bot_member = self
             .get::<DiscordMemberResponse>(&format!("/guilds/{guild_id}/members/{}", bot_user.id))
             .await
-            .ok();
+            .context("failed to fetch bot member for channel census")?;
         let channels = self
             .get::<Vec<DiscordChannelResponse>>(&format!("/guilds/{guild_id}/channels"))
             .await
@@ -268,7 +269,7 @@ impl DiscordRestClient {
                 (role.id, permissions)
             })
             .collect::<HashMap<_, _>>();
-        let bot_role_ids = bot_member.map(|member| member.roles).unwrap_or_default();
+        let bot_role_ids = bot_member.roles;
         let base_permissions = base_permissions(guild_id, &role_permissions, &bot_role_ids);
 
         Ok(channels
@@ -336,13 +337,7 @@ impl DiscordRestClient {
             .send()
             .await
             .with_context(|| format!("failed to call Discord REST path {path}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            let trimmed = body.trim().chars().take(240).collect::<String>();
-            bail!("Discord REST path {path} returned HTTP {status}: {trimmed}");
-        }
-        Ok(())
+        role_response(response)
     }
 
     pub async fn remove_member_role(
@@ -365,16 +360,10 @@ impl DiscordRestClient {
             .send()
             .await
             .with_context(|| format!("failed to call Discord REST path {path}"))?;
-        let status = response.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(());
         }
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            let trimmed = body.trim().chars().take(240).collect::<String>();
-            bail!("Discord REST path {path} returned HTTP {status}: {trimmed}");
-        }
-        Ok(())
+        role_response(response)
     }
 
     pub async fn delete_channel_message(&self, channel_id: &str, message_id: &str) -> Result<()> {
@@ -718,6 +707,20 @@ fn channel_kind_name(kind: i32) -> &'static str {
     }
 }
 
+fn role_response(response: reqwest::Response) -> Result<()> {
+    // The worker needs the typed HTTP status to distinguish retryable failures.
+    // Do not store Discord's response body or URL in a durable receipt.
+    let status = response.status();
+    response
+        .error_for_status_ref()
+        .map_err(reqwest::Error::without_url)
+        .with_context(|| format!("Discord role update returned HTTP {status}"))?;
+    if !status.is_success() {
+        bail!("Discord role update returned HTTP {status}");
+    }
+    Ok(())
+}
+
 fn validate_snowflake(label: &str, value: &str) -> Result<()> {
     if value.len() < 17 || value.len() > 20 || !value.chars().all(|ch| ch.is_ascii_digit()) {
         bail!("{label} must be a Discord snowflake");
@@ -1007,7 +1010,9 @@ impl EventHandler for Handler {
     }
 
     async fn reaction_add(&self, ctx: SerenityContext, reaction: Reaction) {
-        match process_translation_reaction(&self.config, &self.pool, &ctx, &reaction, "add").await {
+        let bot_id = ctx.cache.current_user().id;
+        match process_translation_reaction(&self.config, &self.pool, bot_id, &reaction, "add").await
+        {
             Ok(0) => {}
             Ok(count) => {
                 tracing::info!(
@@ -1049,7 +1054,8 @@ impl EventHandler for Handler {
     }
 
     async fn reaction_remove(&self, ctx: SerenityContext, reaction: Reaction) {
-        match process_translation_reaction(&self.config, &self.pool, &ctx, &reaction, "remove")
+        let bot_id = ctx.cache.current_user().id;
+        match process_translation_reaction(&self.config, &self.pool, bot_id, &reaction, "remove")
             .await
         {
             Ok(0) => {}
@@ -1175,7 +1181,9 @@ async fn process_automod_message(
     let message_id = message.id.get().to_string();
     let user_id = message.author.id.get().to_string();
     let rules = tjarvis_db::list_automod_rules(pool, &guild_id).await?;
-    if rules.iter().all(|rule| !rule.enabled) {
+    if rules.iter().all(|rule| !rule.enabled)
+        || !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_automod::MODULE_KEY).await?
+    {
         return Ok(AutomodGatewayOutcome::default());
     }
 
@@ -1282,14 +1290,18 @@ async fn process_translation_message(
     let author_user_id = message.author.id.get().to_string();
     let author_display_name = translation_webhook_username(message.author.display_name());
     let author_avatar_url = message.author.face();
-    let context = tjarvis_translation::MessageContext {
-        author_is_tjarvis: message.author.bot,
-        webhook_owned_by_tjarvis: message.webhook_id.is_some(),
-        already_linked: false,
-    };
+    let context = tjarvis_translation::MessageContext::user_message();
 
     let mut fanouts = Vec::new();
+    let mut route_count = 0_usize;
     for route in tjarvis_db::list_translation_routes(pool, &guild_id).await? {
+        // Mesh Doctor counts both ends of an enabled route as membership.
+        if route.enabled
+            && (route.source_channel_id == source_channel_id
+                || route.target_channel_id == source_channel_id)
+        {
+            route_count += 1;
+        }
         let route_plan = tjarvis_translation::TranslationRoute {
             source_channel_id: route.source_channel_id.clone(),
             target_channel_id: route.target_channel_id.clone(),
@@ -1350,14 +1362,21 @@ async fn process_translation_message(
         }
     }
 
-    if fanouts.is_empty() {
+    if fanouts.is_empty()
+        || !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_translation::MODULE_KEY)
+            .await?
+        || !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_webhooks::MODULE_KEY).await?
+        || tjarvis_db::is_translation_target(
+            pool,
+            &guild_id,
+            &source_channel_id,
+            &source_message_id,
+        )
+        .await?
+    {
         return Ok(0);
     }
 
-    let route_count = fanouts
-        .iter()
-        .filter(|fanout| fanout.route_id.is_some())
-        .count();
     let mesh_conflict_for_source =
         route_count > 0 && enabled_group_count_for_source > 0 || enabled_group_count_for_source > 1;
     if mesh_conflict_for_source {
@@ -1387,7 +1406,6 @@ async fn process_translation_message(
     for fanout in fanouts {
         let dedupe_key = (
             fanout.plan.target_channel_id.clone(),
-            fanout.plan.source_language.clone(),
             fanout.plan.target_language.clone(),
         );
         if !seen.insert(dedupe_key) {
@@ -1414,16 +1432,14 @@ async fn process_translation_message(
                 continue;
             }
         };
-        let webhook_id = match fanout.explicit_webhook_id {
-            Some(webhook_id) => Some(webhook_id),
-            None => tjarvis_db::get_active_webhook_for_channel(
-                pool,
-                &guild_id,
-                &fanout.plan.target_channel_id,
-            )
-            .await?
-            .map(|webhook| webhook.id),
-        };
+        let webhook_id = tjarvis_db::get_matching_active_webhook(
+            pool,
+            &guild_id,
+            &fanout.plan.target_channel_id,
+            fanout.explicit_webhook_id,
+        )
+        .await?
+        .map(|webhook| webhook.id);
         let dry_run = translation_delivery_dry_run(live_allowed, webhook_id);
         let reply_context =
             translation_reply_context(pool, &guild_id, message, &fanout.plan.target_channel_id)
@@ -1439,7 +1455,7 @@ async fn process_translation_message(
             "translation:{}:{}:{}",
             source_message_id, fanout.plan.target_channel_id, fanout.plan.target_language
         );
-        tjarvis_db::record_translation_fanout_delivery(
+        let delivery = tjarvis_db::record_translation_fanout_delivery(
             pool,
             tjarvis_db::TranslationFanoutDeliveryDraft {
                 route_id: fanout.route_id,
@@ -1476,7 +1492,7 @@ async fn process_translation_message(
             },
         )
         .await?;
-        queued += 1;
+        queued += usize::from(delivery.is_some());
     }
 
     Ok(queued)
@@ -1492,6 +1508,9 @@ async fn process_onboarding_arrival(
     }
 
     let guild_id = member.guild_id.get().to_string();
+    if !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_onboarding::MODULE_KEY).await? {
+        return Ok(0);
+    }
     let user_id = member.user.id.get().to_string();
     let username = member.display_name().to_owned();
     let avatar_url = member.face();
@@ -1600,6 +1619,9 @@ async fn process_onboarding_departure(
     }
 
     let guild_id = guild_id.get().to_string();
+    if !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_onboarding::MODULE_KEY).await? {
+        return Ok(0);
+    }
     let user_id = user.id.get().to_string();
     let username = member_data_if_available
         .map(Member::display_name)
@@ -1667,6 +1689,11 @@ async fn queue_onboarding_rule_delivery(
     pool: &PgPool,
     delivery: OnboardingRuleDelivery<'_>,
 ) -> Result<bool> {
+    if !tjarvis_db::guild_allows_module(pool, delivery.guild_id, tjarvis_webhooks::MODULE_KEY)
+        .await?
+    {
+        return Ok(false);
+    }
     let template = tjarvis_onboarding::OnboardingTemplate::from_json(
         delivery.template.clone(),
         delivery.default_content,
@@ -1780,7 +1807,7 @@ fn translation_webhook_username(display_name: &str) -> String {
 async fn process_translation_reaction(
     config: &AppConfig,
     pool: &PgPool,
-    ctx: &SerenityContext,
+    bot_id: UserId,
     reaction: &Reaction,
     action: &str,
 ) -> Result<usize> {
@@ -1790,11 +1817,14 @@ async fn process_translation_reaction(
     let Some(actor_user_id) = reaction.user_id else {
         return Ok(0);
     };
-    if actor_user_id == ctx.cache.current_user().id {
+    if actor_user_id == bot_id {
         return Ok(0);
     }
 
     let guild_id = guild_id.get().to_string();
+    if !tjarvis_db::guild_allows_module(pool, &guild_id, tjarvis_translation::MODULE_KEY).await? {
+        return Ok(0);
+    }
     let requested = requested_write_mode(pool, &guild_id).await?;
     let live_requested = effective_write_mode(config, requested.as_deref()).allows_live_writes();
     let source_channel_id = reaction.channel_id.get().to_string();
@@ -1839,6 +1869,9 @@ async fn process_reaction_role(
     }
 
     let guild_id = guild_id.get().to_string();
+    if !tjarvis_db::guild_allows_module(pool, &guild_id, "roles").await? {
+        return Ok(0);
+    }
     let channel_id = reaction.channel_id.get().to_string();
     let message_id = reaction.message_id.get().to_string();
     let user_id = user_id.get().to_string();
@@ -2041,17 +2074,22 @@ async fn execute_slash_command(
 
     match path_segments.as_slice() {
         ["tjarvis", "status"] => tjarvis_status(config, pool, &guild_id).await,
-        ["tjarvis", "doctor"] => tjarvis_doctor(config, pool).await,
+        ["tjarvis", "doctor"] => tjarvis_doctor(config, pool, &guild_id).await,
         ["tjarvis", "testmode"] => {
             require_admin(config, command)?;
-            set_runtime_write_mode(pool, &guild_id, &actor_user_id, WriteMode::DryRun).await
+            set_runtime_write_mode(config, pool, &guild_id, &actor_user_id, WriteMode::DryRun).await
         }
         ["tjarvis", "live"] => {
             require_admin(config, command)?;
             request_live_mode(config, pool, &guild_id, &actor_user_id).await
         }
         ["tjarvis", "modules"] => tjarvis_modules(pool, &guild_id).await,
-        ["tjarvis", "backup"] => tjarvis_backups(config),
+        ["tjarvis", "backup"] => {
+            if config.discord.owner_user_id.as_deref() != Some(actor_user_id.as_str()) {
+                bail!("admin gate blocked: only the configured owner can inspect instance backups");
+            }
+            tjarvis_backups(config)
+        }
         ["translation", "test"] => {
             translation_test(config, leaf_options(&command.data.options)).await
         }
@@ -2060,6 +2098,7 @@ async fn execute_slash_command(
             require_admin(config, command)?;
             translation_route_toggle(
                 pool,
+                &guild_id,
                 leaf_options(&command.data.options),
                 true,
                 Some(&actor_user_id),
@@ -2070,6 +2109,7 @@ async fn execute_slash_command(
             require_admin(config, command)?;
             translation_route_toggle(
                 pool,
+                &guild_id,
                 leaf_options(&command.data.options),
                 false,
                 Some(&actor_user_id),
@@ -2081,6 +2121,7 @@ async fn execute_slash_command(
             require_admin(config, command)?;
             translation_group_toggle(
                 pool,
+                &guild_id,
                 leaf_options(&command.data.options),
                 true,
                 Some(&actor_user_id),
@@ -2091,6 +2132,7 @@ async fn execute_slash_command(
             require_admin(config, command)?;
             translation_group_toggle(
                 pool,
+                &guild_id,
                 leaf_options(&command.data.options),
                 false,
                 Some(&actor_user_id),
@@ -2099,7 +2141,10 @@ async fn execute_slash_command(
         }
         ["events", "status"] => events_status(pool, &guild_id).await,
         ["automod", "status"] => automod_status(pool, &guild_id).await,
-        ["mod", "case"] => moderation_case(pool, leaf_options(&command.data.options)).await,
+        ["mod", "case"] => {
+            require_admin(config, command)?;
+            moderation_case(pool, &guild_id, leaf_options(&command.data.options)).await
+        }
         _ => Ok(CommandReply::ephemeral(format!(
             "Unsupported TJARVIS command path: {}",
             path.join(" ")
@@ -2127,7 +2172,7 @@ async fn tjarvis_status(config: &AppConfig, pool: &PgPool, guild_id: &str) -> Re
             .as_deref()
             .and_then(|value| value.parse::<WriteMode>().ok())
             .map(write_mode_label)
-            .unwrap_or("Test mode"),
+            .unwrap_or("Unset or invalid"),
         write_mode_label(effective),
         if discord_plan.configured { "configured" } else { "missing config" },
         discord_plan.required_intents.join(", "),
@@ -2135,8 +2180,8 @@ async fn tjarvis_status(config: &AppConfig, pool: &PgPool, guild_id: &str) -> Re
     )))
 }
 
-async fn tjarvis_doctor(config: &AppConfig, pool: &PgPool) -> Result<CommandReply> {
-    let report = tjarvis_doctor::run_initial(config, pool).await;
+async fn tjarvis_doctor(config: &AppConfig, pool: &PgPool, guild_id: &str) -> Result<CommandReply> {
+    let report = tjarvis_doctor::run_for_guild(config, pool, guild_id).await;
     let ok = report
         .checks
         .iter()
@@ -2167,6 +2212,7 @@ async fn tjarvis_doctor(config: &AppConfig, pool: &PgPool) -> Result<CommandRepl
 }
 
 async fn set_runtime_write_mode(
+    config: &AppConfig,
     pool: &PgPool,
     guild_id: &str,
     actor_user_id: &str,
@@ -2182,8 +2228,9 @@ async fn set_runtime_write_mode(
     .await?;
 
     Ok(CommandReply::ephemeral(format!(
-        "Guild requested write mode is now `{}`.",
-        write_mode_label(mode)
+        "Guild requested write mode is now `{}`. Effective write mode is `{}`.",
+        write_mode_label(mode),
+        write_mode_label(effective_write_mode(config, Some(mode.as_str())))
     )))
 }
 
@@ -2193,14 +2240,19 @@ async fn request_live_mode(
     guild_id: &str,
     actor_user_id: &str,
 ) -> Result<CommandReply> {
-    let report = tjarvis_doctor::run_initial(config, pool).await;
+    if !config.write_mode.allows_live_writes() {
+        return Ok(CommandReply::ephemeral(
+            "Live mode blocked: the service is in Test mode. The server setting is unchanged.",
+        ));
+    }
+    let report = tjarvis_doctor::run_for_guild(config, pool, guild_id).await;
     if report.overall == tjarvis_core::Readiness::Blocked {
         return Ok(CommandReply::ephemeral(
             "Live mode blocked: Doctor has blocked checks. Run `/tjarvis doctor` and fix them first.",
         ));
     }
 
-    set_runtime_write_mode(pool, guild_id, actor_user_id, WriteMode::Live).await
+    set_runtime_write_mode(config, pool, guild_id, actor_user_id, WriteMode::Live).await
 }
 
 async fn tjarvis_modules(pool: &PgPool, guild_id: &str) -> Result<CommandReply> {
@@ -2238,7 +2290,7 @@ fn tjarvis_backups(config: &AppConfig) -> Result<CommandReply> {
             .filter_map(|entry| entry.ok())
             .filter_map(|entry| {
                 let metadata = entry.metadata().ok()?;
-                if metadata.is_file() {
+                if metadata.is_file() && entry.path().extension().is_some_and(|ext| ext == "dump") {
                     Some((
                         entry.file_name().to_string_lossy().into_owned(),
                         metadata.len(),
@@ -2323,13 +2375,20 @@ async fn translation_route_list(pool: &PgPool, guild_id: &str) -> Result<Command
 
 async fn translation_route_toggle(
     pool: &PgPool,
+    guild_id: &str,
     options: &[CommandDataOption],
     enabled: bool,
     actor_user_id: Option<&str>,
 ) -> Result<CommandReply> {
     let id = parse_uuid_option(options, "id")?;
-    let Some(route) =
-        tjarvis_db::set_translation_route_enabled(pool, id, enabled, actor_user_id).await?
+    let Some(route) = tjarvis_db::set_translation_route_enabled_scoped(
+        pool,
+        Some(guild_id),
+        id,
+        enabled,
+        actor_user_id,
+    )
+    .await?
     else {
         bail!("translation route not found: {id}");
     };
@@ -2368,13 +2427,20 @@ async fn translation_group_list(pool: &PgPool, guild_id: &str) -> Result<Command
 
 async fn translation_group_toggle(
     pool: &PgPool,
+    guild_id: &str,
     options: &[CommandDataOption],
     enabled: bool,
     actor_user_id: Option<&str>,
 ) -> Result<CommandReply> {
     let id = parse_uuid_option(options, "id")?;
-    let Some(group) =
-        tjarvis_db::set_translation_group_enabled(pool, id, enabled, actor_user_id).await?
+    let Some(group) = tjarvis_db::set_translation_group_enabled_scoped(
+        pool,
+        Some(guild_id),
+        id,
+        enabled,
+        actor_user_id,
+    )
+    .await?
     else {
         bail!("translation group not found: {id}");
     };
@@ -2404,9 +2470,13 @@ async fn automod_status(pool: &PgPool, guild_id: &str) -> Result<CommandReply> {
     )))
 }
 
-async fn moderation_case(pool: &PgPool, options: &[CommandDataOption]) -> Result<CommandReply> {
+async fn moderation_case(
+    pool: &PgPool,
+    guild_id: &str,
+    options: &[CommandDataOption],
+) -> Result<CommandReply> {
     let id = integer_value(options, "id").context("missing moderation case id")?;
-    let Some(case) = tjarvis_db::get_moderation_case(pool, id).await? else {
+    let Some(case) = tjarvis_db::get_moderation_case_scoped(pool, Some(guild_id), id).await? else {
         bail!("moderation case not found: {id}");
     };
     Ok(CommandReply::ephemeral(format!(
@@ -2434,9 +2504,7 @@ async fn requested_write_mode(pool: &PgPool, guild_id: &str) -> Result<Option<St
 }
 
 fn effective_write_mode(config: &AppConfig, requested: Option<&str>) -> WriteMode {
-    requested
-        .and_then(|value| value.parse::<WriteMode>().ok())
-        .unwrap_or(config.write_mode)
+    config.write_mode.for_guild(requested)
 }
 
 fn write_mode_label(mode: WriteMode) -> &'static str {
@@ -2571,8 +2639,414 @@ fn truncate_discord_message(mut content: String) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/postgres.rs"]
+mod postgres;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn interaction(
+        guild_id: &str,
+        permissions: Permissions,
+        name: &str,
+        options: Value,
+    ) -> CommandInteraction {
+        serde_json::from_value(json!({
+            "id": "1", "application_id": "2", "guild_id": guild_id, "channel_id": "301",
+            "token": "", "version": 1, "locale": "en-US", "entitlements": [],
+            "attachment_size_limit": 8192,
+            "member": {
+                "user": {"id": "21", "username": "fixture"},
+                "roles": [], "mute": false, "deaf": false, "flags": 0,
+                "permissions": permissions.bits().to_string()
+            },
+            "data": {"id": "3", "name": name, "type": 1, "options": options}
+        }))
+        .unwrap()
+    }
+
+    fn case_options(id: i64) -> Value {
+        json!([{"name": "case", "type": 1, "options": [{"name": "id", "type": 4, "value": id}]}])
+    }
+
+    fn enable_options(kind: &str, id: Uuid) -> Value {
+        json!([{"name": kind, "type": 2, "options": [
+            {"name": "enable", "type": 1, "options": [{"name": "id", "type": 3, "value": id}]}
+        ]}])
+    }
+
+    #[sqlx::test]
+    async fn restricted_slash_commands_check_permissions_before_storage() -> Result<()> {
+        let config = AppConfig::from_source(|_| None)?;
+        let pool =
+            PgPool::connect_lazy_with(sqlx::postgres::PgConnectOptions::new_without_pgpass());
+        pool.close().await;
+        for (name, options) in [
+            ("mod", case_options(1)),
+            (
+                "tjarvis",
+                json!([{"name": "backup", "type": 1, "options": []}]),
+            ),
+            ("translation", enable_options("route", Uuid::nil())),
+            ("translation", enable_options("group", Uuid::nil())),
+        ] {
+            let command = interaction("101", Permissions::empty(), name, options);
+            let error = execute_slash_command(&config, &pool, &command)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("admin gate blocked"));
+        }
+        let command = interaction(
+            "101",
+            Permissions::MANAGE_GUILD,
+            "tjarvis",
+            json!([{"name": "backup", "type": 1, "options": []}]),
+        );
+        let mut owner = config.clone();
+        owner.backup_dir = std::env::temp_dir().join(format!("v3-test-{}", Uuid::new_v4()));
+        assert!(execute_slash_command(&owner, &pool, &command)
+            .await
+            .is_err());
+        owner.discord.owner_user_id = Some("21".to_owned());
+        let reply = execute_slash_command(&owner, &pool, &command).await?;
+        assert!(reply.ephemeral && reply.content.contains("No backups found"));
+        Ok(())
+    }
+
+    #[test]
+    fn gateway_mode_requires_both_live_requests() {
+        let mut config = AppConfig::from_source(|_| None).unwrap();
+        assert_eq!(
+            effective_write_mode(&config, Some("live")),
+            WriteMode::DryRun
+        );
+        config.write_mode = WriteMode::Live;
+        for requested in [None, Some("invalid"), Some("dry_run")] {
+            assert_eq!(effective_write_mode(&config, requested), WriteMode::DryRun);
+        }
+        assert_eq!(effective_write_mode(&config, Some("live")), WriteMode::Live);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires the isolated TJARVIS_TEST_DATABASE_URL fixture"]
+    async fn slash_commands_do_not_cross_guilds() -> Result<()> {
+        let pool = postgres::fixture_pool().await?;
+        let config = AppConfig::from_source(|_| None)?;
+        let case = tjarvis_db::create_moderation_case(
+            &pool,
+            "101",
+            "91",
+            None,
+            "warn",
+            Some("fixture reason"),
+            json!({}),
+        )
+        .await?;
+        let route =
+            tjarvis_db::create_translation_route(&pool, "101", "301", "302", "en", "fr", None)
+                .await?;
+        let group =
+            tjarvis_db::create_translation_group(&pool, "101", "fixture", &[], None).await?;
+        for (name, options) in [
+            ("mod", case_options(case.id)),
+            ("translation", enable_options("route", route.id)),
+            ("translation", enable_options("group", group.id)),
+        ] {
+            let foreign = interaction("102", Permissions::ADMINISTRATOR, name, options.clone());
+            let error = execute_slash_command(&config, &pool, &foreign)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("not found"));
+            let local = interaction("101", Permissions::MANAGE_GUILD, name, options);
+            let reply = execute_slash_command(&config, &pool, &local).await?;
+            assert!(reply.ephemeral);
+            assert!(reply.content.contains(if name == "mod" {
+                "fixture reason"
+            } else {
+                "enabled"
+            }));
+        }
+        let changes: i64 = sqlx::query_scalar(
+            "select count(*) from audit_log where action in ('translation.group.enable', 'translation.route.enable')",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(changes, 2);
+        let blocked = request_live_mode(&config, &pool, "101", "21").await?;
+        assert!(blocked.content.contains("service is in Test mode"));
+        assert!(requested_write_mode(&pool, "101").await?.is_none());
+        // Simulate a previous live setting surviving a service restart into Test mode.
+        let request = set_runtime_write_mode(&config, &pool, "101", "21", WriteMode::Live).await?;
+        assert!(request
+            .content
+            .contains("Effective write mode is `Test mode`"));
+        let status = tjarvis_status(&config, &pool, "101").await?;
+        assert!(status
+            .content
+            .contains("Guild requested write mode: Live\nEffective write mode: Test mode"));
+        postgres::close_fixture(pool).await
+    }
+
+    // Only accept synthetic requests on an ephemeral loopback port. An empty
+    // connection stops the mock once all gateway operations have completed.
+    fn serve_mock_http(
+        listener: std::net::TcpListener,
+        mut respond: impl FnMut(&str, &[u8]) -> Option<Value>,
+    ) -> Result<usize> {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let mut calls = 0;
+        for stream in listener.incoming() {
+            let mut stream = stream?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                break;
+            }
+            let request = line
+                .trim_end()
+                .strip_suffix(" HTTP/1.1")
+                .unwrap()
+                .to_owned();
+            let mut length = 0;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse()?;
+                }
+            }
+            assert!(length <= 4096);
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body)?;
+            let (status, output) = match respond(&request, &body) {
+                Some(value) => ("200 OK", value.to_string()),
+                None => ("403 Forbidden", "{}".to_owned()),
+            };
+            write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{output}", output.len())?;
+            calls += 1;
+        }
+        Ok(calls)
+    }
+
+    #[sqlx::test]
+    async fn role_updates_preserve_the_http_status_without_echoing_the_response() -> Result<()> {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = std::thread::spawn(move || serve_mock_http(listener, |_, _| None));
+        let client = DiscordRestClient {
+            api_base: format!("http://{address}/api/v10"),
+            ..DiscordRestClient::new("fixture".to_owned())?
+        };
+        let id = "10000000000000001";
+        for result in [
+            client.add_member_role(id, id, id).await,
+            client.remove_member_role(id, id, id).await,
+        ] {
+            let error = result.unwrap_err();
+            let source = error.downcast_ref::<reqwest::Error>().unwrap();
+            assert_eq!(source.status(), Some(reqwest::StatusCode::FORBIDDEN));
+            assert!(source.url().is_none());
+            assert!(!format!("{error:#}").contains("{}"));
+        }
+        drop(std::net::TcpStream::connect(address)?);
+        assert_eq!(server.join().unwrap()?, 2);
+        Ok(())
+    }
+
+    #[sqlx::test]
+    async fn discord_census_requires_bot_roles_and_applies_channel_overwrites() -> Result<()> {
+        const GUILD: &str = "10000000000000001";
+        const BOT: &str = "10000000000000002";
+        const ROLE: &str = "10000000000000003";
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        let server = std::thread::spawn(move || {
+            let mut member_requests = 0;
+            serve_mock_http(listener, |request, _| {
+                let path = request.strip_prefix("GET /api/v10/").unwrap();
+                match path.split('/').collect::<Vec<_>>().as_slice() {
+                    ["users", "@me"] => Some(json!({"id": BOT})),
+                    ["guilds", GUILD] => Some(json!({"roles": [
+                        {"id": GUILD, "permissions": "3072"},
+                        {"id": ROLE, "permissions": "73728", "position": 2}
+                    ]})),
+                    ["guilds", GUILD, "members", BOT] => {
+                        member_requests += 1;
+                        (member_requests <= 2).then(|| json!({"roles": [ROLE]}))
+                    }
+                    ["guilds", GUILD, "channels"] => Some(json!([{
+                        "id": "10000000000000004", "type": 0, "permission_overwrites": [
+                            {"id": GUILD, "type": 0, "allow": "0", "deny": "2048"},
+                            {"id": ROLE, "type": 0, "allow": "2048", "deny": "0"},
+                            {"id": BOT, "type": 1, "allow": "0", "deny": "8192"}
+                        ]
+                    }])),
+                    _ => panic!("unexpected mock request"),
+                }
+            })
+        });
+        let client = DiscordRestClient {
+            api_base: format!("http://{address}/api/v10"),
+            ..DiscordRestClient::new("fixture".to_owned())?
+        };
+        assert_eq!(client.guild_roles(GUILD).await?[1].role_id, ROLE);
+        assert_eq!(client.guild_member_roles(GUILD, BOT).await?, [ROLE]);
+        let channels = client.guild_channels(GUILD).await?;
+        assert_eq!(channels.len(), 1);
+        let channel = &channels[0];
+        assert!(channel.bot_can_view && channel.bot_can_send_messages);
+        assert!(channel.bot_can_read_message_history && !channel.bot_can_manage_messages);
+        let error = client.guild_channels(GUILD).await.unwrap_err();
+        assert!(error.to_string().contains("bot member"));
+        drop(std::net::TcpStream::connect(address)?);
+        assert_eq!(server.join().unwrap()?, 9);
+        Ok(())
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires the isolated TJARVIS_TEST_DATABASE_URL fixture"]
+    async fn gateway_fanout_rolls_back_on_enqueue_failure_and_deduplicates_replays() -> Result<()> {
+        let pool = postgres::fixture_pool().await?;
+        let mut config = AppConfig::from_source(|_| None)?;
+        let route =
+            tjarvis_db::create_translation_route(&pool, "101", "301", "302", "en", "fr", None)
+                .await?;
+        tjarvis_db::set_translation_route_enabled(&pool, route.id, true, None).await?;
+        set_runtime_write_mode(&config, &pool, "101", "21", WriteMode::Live).await?;
+        sqlx::query("insert into webhooks (guild_id, channel_id, name, status) values ('101', '302', 'fixture', 'active')")
+            .execute(&pool).await?;
+
+        let mut message = Message::default();
+        message.guild_id = Some(GuildId::new(101));
+        message.channel_id = 301.into();
+        message.id = 401.into();
+        message.author.name = "fixture".to_owned();
+        message.content = "hello".to_owned();
+
+        let rule = tjarvis_db::create_automod_rule(
+            &pool,
+            "101",
+            "fixture",
+            "regex",
+            "live",
+            json!({"pattern":"hello", "action_kind":"delete"}),
+            None,
+        )
+        .await?;
+        tjarvis_db::set_automod_rule_enabled(&pool, rule.id, true, None).await?;
+        tjarvis_db::set_module_enabled(&pool, "101", "automod", false, None).await?;
+        config.write_mode = WriteMode::Live;
+        let outcome = process_automod_message(&config, &pool, &message).await?;
+        assert_eq!((outcome.detection_count, outcome.live_action_count), (0, 0));
+        config.write_mode = WriteMode::DryRun;
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let address = listener.local_addr()?;
+        config.libretranslate_url = format!("http://{address}");
+        let provider = std::thread::spawn(move || {
+            serve_mock_http(listener, |request, body| {
+                assert_eq!(request, "POST /translate");
+                assert_eq!(
+                    serde_json::from_slice::<Value>(body).unwrap(),
+                    json!({"q":"hello", "source":"en", "target":"fr", "format":"text"})
+                );
+                Some(json!({"translatedText":"bonjour"}))
+            })
+        });
+
+        sqlx::query("alter table jobs add constraint fixture_fail_enqueue check (job_kind <> 'webhook.delivery')")
+            .execute(&pool).await?;
+        let failure = process_translation_message(&config, &pool, &message)
+            .await
+            .unwrap_err();
+        assert!(format!("{failure:#}").contains("fixture_fail_enqueue"));
+        assert!(tjarvis_db::list_translation_deliveries(&pool, None, 5)
+            .await?
+            .is_empty());
+        assert!(tjarvis_db::list_webhook_deliveries(&pool, None, 5)
+            .await?
+            .is_empty());
+        sqlx::query("alter table jobs drop constraint fixture_fail_enqueue")
+            .execute(&pool)
+            .await?;
+
+        let (first, replay) = serenity::futures::future::try_join(
+            process_translation_message(&config, &pool, &message),
+            process_translation_message(&config, &pool, &message),
+        )
+        .await?;
+        assert_eq!(first + replay, 1);
+        let deliveries = tjarvis_db::list_translation_deliveries(&pool, None, 5).await?;
+        let receipts = tjarvis_db::list_webhook_deliveries(&pool, None, 5).await?;
+        let jobs = tjarvis_db::list_jobs(&pool, 5).await?;
+        assert_eq!((deliveries.len(), receipts.len(), jobs.len()), (1, 1, 1));
+        assert!(deliveries[0].dry_run && receipts[0].dry_run);
+        assert!(receipts[0].webhook_id.is_some());
+        assert_eq!(
+            receipts[0].request_metadata["payload"]["content"],
+            "bonjour"
+        );
+        assert_eq!(
+            receipts[0].request_metadata["payload"]["allowed_mentions"]["parse"],
+            json!([])
+        );
+        assert_eq!(jobs[0].payload["delivery_id"], receipts[0].id.to_string());
+        assert!(
+            tjarvis_db::enqueue_translation_delivery_job(&pool, deliveries[0].id, None)
+                .await
+                .is_err()
+        );
+        sqlx::query("insert into message_links (guild_id, original_channel_id, original_message_id,
+            linked_channel_id, linked_message_id, relation) values ('101', '301', '401', '302', '402', 'translation')")
+            .execute(&pool).await?;
+        let reaction: Reaction = serde_json::from_value(json!({
+            "guild_id": "101", "channel_id": "301", "message_id": "401",
+            "user_id": "21", "emoji": {"name": "👍", "id": null}, "burst": false, "type": 0
+        }))?;
+        let bot = UserId::new(31);
+        assert_eq!(
+            process_translation_reaction(&config, &pool, bot, &reaction, "add").await?,
+            1
+        );
+        let mirrors = tjarvis_db::list_translation_reaction_mirrors(&pool, None, 5).await?;
+        assert_eq!(mirrors.len(), 1);
+        assert!(mirrors[0].dry_run);
+        message.id = 403.into();
+        tjarvis_db::set_module_enabled(&pool, "101", "webhooks", false, None).await?;
+        assert_eq!(
+            process_translation_message(&config, &pool, &message).await?,
+            0
+        );
+        tjarvis_db::set_module_enabled(&pool, "101", "webhooks", true, None).await?;
+        tjarvis_db::set_module_enabled(&pool, "101", "translation", false, None).await?;
+        assert_eq!(
+            process_translation_message(&config, &pool, &message).await?,
+            0
+        );
+        assert_eq!(
+            process_translation_reaction(&config, &pool, bot, &reaction, "remove").await?,
+            0
+        );
+        tjarvis_db::set_module_enabled(&pool, "101", "translation", true, None).await?;
+        sqlx::query("update guilds set is_allowed = false where guild_id = '101'")
+            .execute(&pool)
+            .await?;
+        assert_eq!(
+            process_translation_message(&config, &pool, &message).await?,
+            0
+        );
+        assert_eq!(
+            process_translation_reaction(&config, &pool, bot, &reaction, "remove").await?,
+            0
+        );
+        drop(std::net::TcpStream::connect(address)?);
+        assert_eq!(provider.join().unwrap()?, 3);
+        postgres::close_fixture(pool).await
+    }
 
     fn feature_gates(message_content: bool, guild_members: bool, voice: bool) -> FeatureGates {
         FeatureGates {
