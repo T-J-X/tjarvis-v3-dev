@@ -13,12 +13,21 @@ async fn one_off_test_intent_survives_mode_changes_until_delivery() -> Result<()
 
 async fn exercise_one_offs(pool: &PgPool) -> Result<()> {
     let service = Service::configured(pool.clone(), WriteMode::Live, |config| {
+        config.discord.dev_guild_id = Some(GUILD.into());
         config.discord.token = Some(secrecy::SecretString::from("fixture"));
         config.webhook_token_key = Some(secrecy::SecretString::from("fixture"));
     })
     .await?;
     let login = service.login("synthetic form value").await?;
-    let cookie = login.headers()["set-cookie"]
+    ensure!(
+        login.status() == 303,
+        "fixture login failed: {}",
+        login.status()
+    );
+    let cookie = login
+        .headers()
+        .get("set-cookie")
+        .ok_or_else(|| anyhow::anyhow!("fixture login returned no cookie"))?
         .to_str()?
         .split(';')
         .next()
@@ -211,13 +220,22 @@ async fn stale_test_actions_cannot_be_promoted_by_another_browser() -> Result<()
 
 async fn exercise_test_intent(pool: &PgPool) -> Result<()> {
     let service = Service::configured(pool.clone(), WriteMode::Live, |config| {
+        config.discord.dev_guild_id = Some(GUILD.into());
         // Presence markers for Doctor. No gateway or worker runs in this process.
         config.discord.token = Some(secrecy::SecretString::from("fixture"));
         config.webhook_token_key = Some(secrecy::SecretString::from("fixture"));
     })
     .await?;
     let login = service.login("synthetic form value").await?;
-    let cookie = login.headers()["set-cookie"]
+    ensure!(
+        login.status() == 303,
+        "fixture login failed: {}",
+        login.status()
+    );
+    let cookie = login
+        .headers()
+        .get("set-cookie")
+        .ok_or_else(|| anyhow::anyhow!("fixture login returned no cookie"))?
         .to_str()?
         .split(';')
         .next()
@@ -355,9 +373,20 @@ async fn studio_ingest_and_announcement_are_atomic() -> Result<()> {
 }
 
 async fn exercise_studio(pool: &PgPool) -> Result<()> {
-    let service = Service::start(pool.clone(), WriteMode::DryRun).await?;
+    let service = Service::configured(pool.clone(), WriteMode::DryRun, |config| {
+        config.discord.dev_guild_id = Some(GUILD.into());
+    })
+    .await?;
     let login = service.login("synthetic form value").await?;
-    let cookie = login.headers()["set-cookie"]
+    ensure!(
+        login.status() == 303,
+        "fixture login failed: {}",
+        login.status()
+    );
+    let cookie = login
+        .headers()
+        .get("set-cookie")
+        .ok_or_else(|| anyhow::anyhow!("fixture login returned no cookie"))?
         .to_str()?
         .split(';')
         .next()
