@@ -17,7 +17,8 @@ const session = {
   username: "Example operator", is_owner: true, role_ids: [], expires_at: null,
 };
 const cookie = "tj_admin_session=synthetic";
-const examplePassword = "only-for-this-test+&";
+const passwordMarker = "only-for-this-test";
+const examplePassword = passwordMarker + "+&";
 
 async function listen(server) {
   server.listen(0, host);
@@ -27,7 +28,7 @@ async function listen(server) {
 
 // Exercise the compiled production routes. Start from an empty directory so
 // Next cannot load a developer's .env files, and give both backends test URLs.
-test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
+async function adminFixture(t, overrides = {}, loginPage = "/admin/login") {
   await access(join(root, ".next/BUILD_ID"));
   const work = await mkdtemp(join(tmpdir(), "v3-admin-"));
   t.after(() => rm(work, { recursive: true, force: true }));
@@ -35,8 +36,7 @@ test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
     await symlink(join(root, name), join(work, name), "dir");
   }
   const requests = [];
-  let sessionStatus = 200;
-  let sessionBody = session;
+  const sessionResponse = { status: 200, body: session };
   const service = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -45,7 +45,7 @@ test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
     const path = req.url.split("?")[0];
     res.setHeader("content-type", "application/json");
     if (path === "/v3/api/admin/session") {
-      res.writeHead(sessionStatus).end(JSON.stringify(sessionBody));
+      res.writeHead(sessionResponse.status).end(JSON.stringify(sessionResponse.body));
     } else if (path === "/v3/admin/auth/dev/login") {
       const fields = new URLSearchParams(body);
       if (fields.get("password") !== examplePassword) return res.writeHead(401).end();
@@ -87,6 +87,7 @@ test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
       TJARVIS_RUST_BASE_URL: address,
       TJARVIS_API_BASE_URL: address + "api/", DISCORD_DEV_GUILD_ID: guild,
       TJARVIS_ADMIN_DEV_LOGIN_USERNAME: "fixture", TJARVIS_ADMIN_DEV_LOGIN_PASSWORD: examplePassword,
+      ...overrides,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -101,28 +102,60 @@ test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
       const deadline = setTimeout(() => child.kill("SIGKILL"), 5_000);
       try { await closed; } finally { clearTimeout(deadline); }
     }
-    assert.ok(!output.includes(examplePassword));
-    assert.ok(!output.includes(encodeURIComponent(examplePassword)));
+    assert.ok(!output.includes(passwordMarker));
   });
   const base = "http://" + host + ":" + port;
   const request = (path, init = {}) => fetch(base + path, {
     redirect: "manual", signal: AbortSignal.timeout(10_000), ...init,
   });
-  let ready = false;
   for (let attempt = 0; attempt < 120; attempt++) {
     if (child.exitCode !== null) break;
-    const response = await request("/admin/login").catch(() => null);
+    const response = await request(loginPage).catch(() => null);
     if (response) {
       assert.equal(response.status, 200);
       const html = await response.text();
-      assert.match(html, /name="dev_password"/);
-      assert.ok(!html.includes(examplePassword));
-      ready = true;
-      break;
+      assert.ok(!html.includes(passwordMarker));
+      assert.match(html, /data-testid="discord-login-start"/);
+      return { base, request, requests, sessionResponse, html };
     }
     await delay(100);
   }
-  assert.ok(ready, "next start did not start the isolated admin fixture");
+  assert.fail("next start did not start the isolated admin fixture");
+}
+
+// Each case changes one server-side gate in a fresh Next process. Passing
+// undefined to spawn omits the variable entirely, exercising the real defaults.
+for (const [reason, overrides] of [
+  ["missing opt-in", { TJARVIS_ADMIN_DEV_LOGIN_ENABLED: undefined }],
+  ["disabled opt-in", { TJARVIS_ADMIN_DEV_LOGIN_ENABLED: "false" }],
+  ["implicit environment", { TJARVIS_ENV: undefined }],
+  ["production", { TJARVIS_ENV: "production" }],
+  ["non-RBAC mode", { TJARVIS_ADMIN_MODE: "tailscale_only" }],
+  ["missing username", { TJARVIS_ADMIN_DEV_LOGIN_USERNAME: undefined }],
+  ["missing password", { TJARVIS_ADMIN_DEV_LOGIN_PASSWORD: undefined }],
+  ["missing configured guild", { DISCORD_DEV_GUILD_ID: undefined }],
+  ["different configured guild", { DISCORD_DEV_GUILD_ID: "100000000000000099" }],
+]) {
+  test("blocks developer login with " + reason, { timeout: 30_000 }, async (t) => {
+    const { html, request, requests } = await adminFixture(t, overrides, "/admin/login?guild_id=" + guild);
+    assert.doesNotMatch(html, /name="dev_(?:username|password)"|action="\/admin\/auth\/dev\/login"/);
+    const body = new URLSearchParams({
+      guild_id: guild, dev_username: "fixture", dev_password: examplePassword, return_to: "/admin",
+    });
+    const denied = await request("/admin/auth/dev/login", { method: "POST", body });
+    assert.equal(requests.length, 0);
+    assert.equal(denied.status, 403);
+    assert.match(denied.headers.get("cache-control"), /no-store/);
+    assert.equal(denied.headers.has("set-cookie"), false);
+    assert.equal(denied.headers.has("location"), false);
+    assert.ok(!JSON.stringify([...denied.headers]).includes(passwordMarker));
+    assert.ok(!(await denied.text()).includes(passwordMarker));
+  });
+}
+
+test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
+  const { base, request, requests, sessionResponse, html } = await adminFixture(t);
+  assert.match(html, /name="dev_password"/);
 
   await t.test("does not replay a failed write or mask a failed overview with mock data", async () => {
     for (const [path, method, status] of [
@@ -205,8 +238,8 @@ test("admin HTTP routes", { timeout: 60_000 }, async (t) => {
       [503, {}, 200], [200, {}, 200], [401, {}, 307],
       [403, {}, 307], [200, { authenticated: false }, 307],
     ]) {
-      sessionStatus = status;
-      sessionBody = data;
+      sessionResponse.status = status;
+      sessionResponse.body = data;
       const response = await navigate();
       assert.equal(response.status, expected);
       if (expected === 200) assert.match(await response.text(), /Session check unavailable/);

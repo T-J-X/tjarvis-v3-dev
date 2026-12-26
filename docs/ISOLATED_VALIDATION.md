@@ -52,6 +52,8 @@ npm test
 
 `npm run check` runs ESLint, stable TypeScript, native preview TypeScript and the production build. `npm test` starts temporary loopback servers for the compiled routes and mock API. It covers cookies, redirects, backend failures and interrupted writes alongside the dashboard data, posting intent, timezone and receipt tests.
 
+The developer-login tests start a fresh Next process for each configuration. With the opt-in missing or disabled, an implicit or production environment, a non-RBAC mode, incomplete credentials, or a missing or different guild, the form must disappear. A direct POST must return 403 without a cookie, redirect, credential echo or upstream request.
+
 ## Optional browser check
 
 With a fresh dashboard build, Playwright for Python and Chromium available, run the following from the repository root. The test uses `chromium` on `PATH` or Playwright's installed browser.
@@ -70,5 +72,7 @@ The browser measures all four Events publishing controls and verifies a single v
 The Translation Mesh check stores a three-channel group through Rust and edits it while a one-way route has the same source selected. The browser simulates provider health, a missing channel and a channel inventory outage. It uses the real group Test action to refresh the editor, checks that all selectors stay visible while saving is blocked, then replaces one destination and verifies all three saved language assignments through Rust.
 
 The same session opens the built-in Rust console directly. Chromium intercepts eight submitted requests before they can run a second operation. It verifies that event source setup, event announcement, scheduling, reminders, webhook creation, webhook checks, webhook sends and role-panel publishing each carry an explicit Test flag.
+
+`--dashboard` also runs the offline Rust guild-access test. Two isolated browser contexts represent a role member and a developer owner. Rust passes a short-lived synthetic member cookie to the browser helper over stdin. The member can save Test mode and receives 403 on backups. After the owner removes the allowed role, the same cookie gets 401 on reads and writes and the protected page redirects to login. The database must record only the authorized write. Combine `--workspace-tests` and `--dashboard` to include this check in the full suite. The workspace suite alone does not require Chromium.
 
 These checks leave live OAuth, Discord gateway connectivity, Discord sends, production routing and existing backup-volume permissions unverified.

@@ -629,8 +629,16 @@ async fn exercise_guild_access(pool: PgPool) -> Result<()> {
     );
     ensure!(requested_write_mode(&pool, GUILD).await?.as_deref() == Some("dry_run"));
     ensure!(requested_write_mode(&pool, OTHER).await?.is_none());
-    let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE actor_user_id = $1 AND target_id = 'runtime.write_mode'")
-        .bind(USER).fetch_one(&pool).await?;
+    let mode_writes = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_log WHERE guild_id = $1 AND actor_user_id = $2
+             AND target_id = 'runtime.write_mode'",
+        )
+        .bind(GUILD)
+        .bind(USER)
+        .fetch_one(&pool)
+    };
+    let recorded = mode_writes().await?;
     ensure!(recorded == 1);
     let lockout = json!({"guild_id": GUILD, "owner_bypass": false, "role_ids": ["  "]});
     ensure!(
@@ -661,14 +669,21 @@ async fn exercise_guild_access(pool: PgPool) -> Result<()> {
         .await?;
     ensure!(write("/api/admin/rbac").json(&valid).send().await?.status() == 200);
     ensure!(read(path).send().await?.status() == 200);
-    tjarvis_db::set_guild_setting(
-        &pool,
-        GUILD,
-        ADMIN_RBAC_SETTING,
-        json!({"role_ids": []}),
-        None,
-    )
-    .await?;
+    let dashboard = std::env::var("TJARVIS_TEST_DASHBOARD").as_deref() == Ok("1");
+    if dashboard {
+        exercise_browser_revocation(&pool).await?;
+        // Only the browser's pre-revocation write should have reached the database.
+        ensure!(mode_writes().await? == recorded + 1);
+    } else {
+        tjarvis_db::set_guild_setting(
+            &pool,
+            GUILD,
+            ADMIN_RBAC_SETTING,
+            json!({"role_ids": []}),
+            None,
+        )
+        .await?;
+    }
     ensure!(read(path).send().await?.status() == 401);
     ensure!(
         write(path)
@@ -678,5 +693,47 @@ async fn exercise_guild_access(pool: PgPool) -> Result<()> {
             .status()
             == 401
     );
+    if dashboard {
+        fs::File::create_new(std::env::temp_dir().join("role-browser.passed"))?;
+    }
+    Ok(())
+}
+
+// Run only under tests/isolated_runtime.py --dashboard. The browser gets one
+// short-lived synthetic member cookie over stdin. The signing key stays in Rust.
+async fn exercise_browser_revocation(pool: &PgPool) -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    let service = Service::configured(pool.clone(), WriteMode::DryRun, |config| {
+        config.discord.dev_guild_id = Some(GUILD.into());
+        config.libretranslate_url = "http://127.0.0.1:0".into();
+    })
+    .await?;
+    let cookie = service.signed_cookie(Utc::now().timestamp() + 300)?;
+    let input =
+        json!({"port": service.state.config.bind_addr.port(), "cookie": cookie, "role": ROLE});
+    let status = tokio::task::spawn_blocking(move || -> Result<_> {
+        let script =
+            FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support/role_access.py");
+        let mut child = Command::new("python3")
+            .arg("-B")
+            .arg(script)
+            .env_clear()
+            .envs(
+                std::env::vars_os()
+                    .filter(|(name, _)| name == "PATH" || name == "PLAYWRIGHT_BROWSERS_PATH"),
+            )
+            .env("HOME", std::env::temp_dir())
+            .env("TMPDIR", std::env::temp_dir())
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let sent =
+            serde_json::to_writer(child.stdin.take().context("missing browser stdin")?, &input);
+        let status = child.wait()?;
+        sent?;
+        Ok(status)
+    })
+    .await??;
+    ensure!(status.success(), "browser role check failed: {status}");
     Ok(())
 }

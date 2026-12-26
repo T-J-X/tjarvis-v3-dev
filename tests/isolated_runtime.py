@@ -15,6 +15,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import quote
@@ -254,7 +255,7 @@ def main():
             daemon_smoke(binaries, work, env, sql)
             if args.dashboard:
                 dashboard_smoke(binaries, work, clean, url)
-            if args.workspace_tests:
+            if args.workspace_tests or args.dashboard:
                 test_env = {**clean, "TJARVIS_TEST_DATABASE_URL": url}
                 for key in ["CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS",
                             "CARGO_PROFILE_TEST_DEBUG", "CARGO_PROFILE_DEV_DEBUG", "CARGO_INCREMENTAL"]:
@@ -262,8 +263,26 @@ def main():
                         test_env[key] = os.environ[key]
                 test_env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
                 test_env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
-                subprocess.run(["cargo", "test", "--workspace", "--locked", "--offline",
-                                "--", "--include-ignored"], env=test_env, cwd=ROOT, check=True)
+                # Only the Rust test harness can issue a synthetic member
+                # session. Keep the ordinary workspace suite browser-free.
+                if args.dashboard:
+                    test_env["TJARVIS_TEST_DASHBOARD"] = "1"
+                    # Reuse the runner's virtual environment and installed browsers
+                    # while the child keeps an empty home and no application config.
+                    test_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + clean["PATH"]
+                    cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+                    test_env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ.get(
+                        "PLAYWRIGHT_BROWSERS_PATH", str(cache_dir / "ms-playwright"))
+                if args.workspace_tests:
+                    suite = ["--workspace", "--", "--include-ignored"]
+                else:
+                    suite = ["-p", "tjarvis_web", "--lib", "--", "--ignored", "--exact",
+                             "tests::guild_session_bounds_reads_writes_and_rechecks_policy"]
+                subprocess.run(["cargo", "test", "--locked", "--offline", *suite],
+                               env=test_env, cwd=ROOT, check=True)
+                if args.dashboard:
+                    # Cargo also exits successfully when a filter matches no tests.
+                    require((work / "role-browser.passed").is_file(), "Role browser check did not run")
             require(sql("select count(*) from pg_namespace where nspname like 'fixture_%'") == "0",
                     "A test schema was not cleaned up")
 

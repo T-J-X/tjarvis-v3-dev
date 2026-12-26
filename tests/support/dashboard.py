@@ -488,12 +488,12 @@ def rust_console(page, backend):
         page.unroute(backend + "/**", inspect)
 
 
-def exercise(browser, origin, backend):
+@contextmanager
+def isolated_page(browser, origin):
     context = browser.new_context(viewport={"width": 1400, "height": 1000}, service_workers="block",
                                   timezone_id="America/Los_Angeles", reduced_motion="reduce")
     external = []
     errors = []
-    announcements = []
 
     def route(intercept):
         if intercept.request.url.startswith(origin + "/"):
@@ -501,17 +501,27 @@ def exercise(browser, origin, backend):
         external.append(urlsplit(intercept.request.url).hostname)
         intercept.abort()
 
-    def record(request):
-        if request.method == "POST" and request.url.startswith(origin + "/") and urlsplit(request.url).path.endswith("/announce"):
-            announcements.append(request.post_data_json.get("dry_run"))
-
     context.route("**/*", route)
     page = context.new_page()
     page.set_default_timeout(45_000)
     expect.set_options(timeout=45_000)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("request", record)
     try:
+        yield page
+        check(not errors and not external, "no page errors or external requests")
+    finally:
+        context.close()
+
+
+def exercise(browser, origin, backend):
+    announcements = []
+
+    def record(request):
+        if request.method == "POST" and request.url.startswith(origin + "/") and urlsplit(request.url).path.endswith("/announce"):
+            announcements.append(request.post_data_json.get("dry_run"))
+
+    with isolated_page(browser, origin) as page:
+        page.on("request", record)
         sign_in(page, origin)
         events_studio(page)
         check(announcements == [True], "one announcement POST explicitly requested Test")
@@ -540,25 +550,28 @@ def exercise(browser, origin, backend):
         expect(main.get_by_text("Owner · Developer session", exact=True)).to_be_visible()
         main.get_by_test_id("discord-session-logout-button").click()
         page.wait_for_url("**/admin/login**")
-        check(not any(c["name"] == "tj_admin_session" for c in context.cookies())
+        check(not any(c["name"] == "tj_admin_session" for c in page.context.cookies())
               and api(page, "admin/overview?guild_id=" + GUILD)[0] == 401,
               "logout clears cookie and blocks previous access")
-        check(not errors and not external, "no page errors or external requests")
-    finally:
-        context.close()
+
+
+@contextmanager
+def chromium(env):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=shutil.which("chromium"), env=env, headless=True,
+            args=["--disable-background-networking", "--disable-component-update", "--no-first-run"],
+        )
+        try:
+            yield browser
+        finally:
+            browser.close()
 
 
 def dashboard_smoke(binaries, work, env, url):
     if not (ADMIN / ".next/BUILD_ID").is_file():
         raise RuntimeError("Run npm run check in apps/admin first")
     with fixture(binaries, work, env, url) as backend, dashboard(work, env, backend) as origin:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                executable_path=shutil.which("chromium"), env=env, headless=True,
-                args=["--disable-background-networking", "--disable-component-update", "--no-first-run"],
-            )
-            try:
-                exercise(browser, origin, backend)
-            finally:
-                browser.close()
+        with chromium(env) as browser:
+            exercise(browser, origin, backend)
     print("Dashboard, signed session, Rust worker and receipt checks passed", flush=True)
