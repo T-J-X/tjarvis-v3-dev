@@ -1,0 +1,92 @@
+name: Source Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-source-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TJARVIS_ENV: test
+  TJARVIS_WRITE_MODE: dry_run
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  rust-source:
+    name: Rust and isolated PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record reviewed and tested revisions
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          printf 'PR head: %s\n' "$PR_HEAD"
+          git show -s --format='Tested commit: %H%nTested tree: %T'
+      - name: Install reviewed Rust toolchain
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.96.1
+          rustc --version
+      - name: Install PostgreSQL 18 client tools only
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --silent --show-error             -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc             https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          printf 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "$VERSION_CODENAME"             | sudo tee /etc/apt/sources.list.d/tjarvis-pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - name: Fetch locked dependencies and disposable database image
+        run: |
+          cargo fetch --locked
+          docker --host=unix:///var/run/docker.sock pull postgres:18-alpine
+          pg_dump --version
+          pg_restore --version
+      - name: Formatting, compilation and lint
+        run: |
+          cargo fmt --all --check
+          cargo check --workspace --all-targets --locked --offline
+          cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+          cargo build --workspace --bins --locked --offline
+      - name: Isolated runtime and full workspace regression tests
+        run: python3 tests/isolated_runtime.py --bin-dir "${CARGO_TARGET_DIR:-target}/debug" --workspace-tests
+
+  admin-source:
+    name: Dashboard build and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record reviewed and tested revisions
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          printf 'PR head: %s\n' "$PR_HEAD"
+          git show -s --format='Tested commit: %H%nTested tree: %T'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install locked dashboard dependencies
+        working-directory: apps/admin
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Lint, both typecheck paths and production bundle
+        working-directory: apps/admin
+        run: npm run check
+      - name: Local mock API and dashboard regression tests
+        working-directory: apps/admin
+        run: npm test
