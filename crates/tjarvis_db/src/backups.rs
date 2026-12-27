@@ -1,8 +1,8 @@
 //! PostgreSQL backup tools shared by the CLI and the background worker.
 //! Keep the database URL and subprocess diagnostics out of logs and job records.
+use crate::endpoint::{decode, Endpoint};
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
-use percent_encoding::percent_decode_str;
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -10,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use url::Url;
 use uuid::Uuid;
 
 pub struct Backup {
@@ -27,44 +26,56 @@ struct Target {
     local_compose: bool,
 }
 
-fn decode(value: &str) -> Result<String> {
-    Ok(percent_decode_str(value)
-        .decode_utf8()
-        .context("invalid PostgreSQL URL encoding")?
-        .into_owned())
+// SQLx reads these defaults from the parent environment. The tools run with
+// a cleared environment. Refuse a different port or weaker TLS policy instead
+// of silently redirecting a restore or forwarding ambient certificate paths.
+fn check_transport(
+    env: &BTreeMap<&str, String>,
+    inherited: impl Fn(&str) -> Option<String>,
+) -> Result<()> {
+    for (key, default) in [
+        ("PGPORT", "5432"),
+        ("PGSSLMODE", "prefer"),
+        ("PGSSLROOTCERT", ""),
+        ("PGSSLCERT", ""),
+        ("PGSSLKEY", ""),
+    ] {
+        if !env.contains_key(key) {
+            ensure!(
+                inherited(key).is_none_or(|value| value.is_empty() || value == default),
+                "unset {key} or specify its connection option in DATABASE_URL for backups"
+            );
+        }
+    }
+    Ok(())
 }
 
 impl Target {
     fn parse(database_url: &str, deployment: &str) -> Result<Self> {
-        let url = Url::parse(database_url).context("invalid DATABASE_URL")?;
-        ensure!(
-            matches!(url.scheme(), "postgres" | "postgresql") && url.fragment().is_none(),
-            "DATABASE_URL must be a PostgreSQL URL"
-        );
+        let Endpoint { url, host, address } = Endpoint::parse(database_url)?;
         let local_compose = deployment == "development"
             && url.host_str() == Some("127.0.0.1")
             && url.port() == Some(5432)
             && url.username() == "tjarvis"
             && url.path() == "/tjarvis"
             && url.query().is_none();
-        let host = url.host_str().unwrap_or_default();
         let mut env = BTreeMap::from([
-            (
-                "PGHOST",
-                decode(host.trim_start_matches('[').trim_end_matches(']'))?,
-            ),
-            ("PGPORT", url.port().unwrap_or(5432).to_string()),
+            ("PGHOST", host),
             ("PGUSER", decode(url.username())?),
             ("PGDATABASE", decode(url.path().trim_start_matches('/'))?),
         ]);
+        if let Some(port) = url.port() {
+            env.insert("PGPORT", port.to_string());
+        }
+        if let Some(address) = address {
+            env.insert("PGHOSTADDR", address.to_string());
+        }
         if let Some(password) = url.password() {
             env.insert("PGPASSWORD", decode(password)?);
         }
-        // SQLx accepts query parameters that override the authority, notably
-        // host=/path/to/socket. Never silently fall back to another endpoint.
         for (key, value) in url.query_pairs() {
             let name = match key.as_ref() {
-                "host" | "hostaddr" => "PGHOST",
+                "host" | "hostaddr" => continue, // resolved once by Endpoint
                 "port" => "PGPORT",
                 "user" => "PGUSER",
                 "password" => "PGPASSWORD",
@@ -80,6 +91,8 @@ impl Target {
             };
             env.insert(name, value.into_owned());
         }
+        check_transport(&env, |key| std::env::var(key).ok())?;
+        env.entry("PGPORT").or_insert_with(|| "5432".into());
         let database = env.remove("PGDATABASE").unwrap_or_default();
         // libpq also accepts a connection string in --dbname. Only pass a
         // literal database name, so it cannot override the validated target.
@@ -89,7 +102,6 @@ impl Target {
         );
         ensure!(
             !env["PGHOST"].is_empty()
-                && !env["PGHOST"].contains(',')
                 && !env["PGUSER"].is_empty()
                 && env["PGPORT"].parse::<u16>().is_ok_and(|port| port > 0),
             "backup tools require one PostgreSQL host or socket, port and username"
@@ -355,6 +367,86 @@ mod tests {
     use std::io::Write;
 
     const COMPOSE: &str = "postgresql://tjarvis@127.0.0.1:5432/tjarvis";
+
+    #[test]
+    fn backups_never_drop_implicit_port_or_tls_overrides() -> Result<()> {
+        let mut env = BTreeMap::new();
+        let defaults = BTreeMap::from([("PGPORT", "5432"), ("PGSSLMODE", "prefer")]);
+        check_transport(&env, |key| defaults.get(key).map(|v| v.to_string()))?;
+        for (key, value) in [
+            ("PGPORT", "6543"),
+            ("PGSSLMODE", "verify-full"),
+            ("PGSSLROOTCERT", "/fixture/ca"),
+            ("PGSSLCERT", "/fixture/client"),
+            ("PGSSLKEY", "/fixture/key"),
+        ] {
+            let inherited = |k: &str| (k == key).then(|| value.to_string());
+            let error = check_transport(&env, inherited).unwrap_err().to_string();
+            assert!(error.contains(key) && !error.contains(value));
+            env.insert(key, value.to_owned());
+            check_transport(&env, inherited)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tls_hostname_and_transport_address_match_for_pool_dump_and_restore() -> Result<()> {
+        for query in [
+            "host=db.example.invalid&hostaddr=192.0.2.55",
+            "hostaddr=192.0.2.55&host=db.example.invalid",
+        ] {
+            let url = format!(
+                "postgresql://fixture:fixture@localhost:6543/sample?{query}&sslmode=verify-full&sslrootcert=%2Ffixture%2Fca.crt"
+            );
+            let sqlx = Endpoint::parse(&url)?.options()?;
+            let target = Target::parse(&url, "development")?;
+            assert!(!target.local_compose);
+            assert_eq!(sqlx.get_host(), "db.example.invalid");
+            assert_eq!(sqlx.get_port(), 6543);
+            assert!(sqlx.get_socket().is_none());
+            assert!(matches!(
+                sqlx.get_ssl_mode(),
+                sqlx::postgres::PgSslMode::VerifyFull
+            ));
+            for program in ["pg_dump", "pg_restore"] {
+                let mut command = tool(program);
+                target.configure(&mut command);
+                let env = command
+                    .get_envs()
+                    .filter_map(|(k, v)| Some((k.to_str()?, v?.to_str()?)))
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(env["PGHOST"], sqlx.get_host());
+                assert_eq!(env["PGHOSTADDR"], "192.0.2.55");
+                assert_eq!(env["PGPORT"], "6543");
+                assert_eq!(env["PGSSLMODE"], "verify-full");
+                assert_eq!(env["PGSSLROOTCERT"], "/fixture/ca.crt");
+                assert!(command
+                    .get_args()
+                    .eq(["--no-password", "--dbname", "sample"]));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn address_only_uses_the_ip_as_host_and_never_a_default_socket() -> Result<()> {
+        for ip in ["192.0.2.55", "2001:db8::55"] {
+            let url = format!("postgres:///sample?user=fixture&password=fixture&hostaddr={ip}");
+            let sqlx = Endpoint::parse(&url)?.options()?;
+            let target = Target::parse(&url, "test")?;
+            assert!(sqlx.get_socket().is_none());
+            assert_eq!(sqlx.get_host(), ip);
+            assert_eq!(target.env["PGHOST"], ip);
+            assert_eq!(target.env["PGHOSTADDR"], ip);
+        }
+        let ipv6 = Target::parse(
+            "postgres://fixture@[2001:db8::1]/sample?hostaddr=2001:db8::2",
+            "test",
+        )?;
+        assert_eq!(ipv6.env["PGHOST"], "2001:db8::1");
+        assert_eq!(ipv6.env["PGHOSTADDR"], "2001:db8::2");
+        Ok(())
+    }
 
     #[test]
     fn database_options_go_to_libpq_without_credentials_in_arguments() -> Result<()> {

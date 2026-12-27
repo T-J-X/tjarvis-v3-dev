@@ -8,31 +8,41 @@ fi
 
 ROOT_DIR=/home/terry/tjarvis-v3-rust
 
-target() {
-  install -m 0644 "$ROOT_DIR/deploy/systemd/system/$1" "/etc/systemd/system/$1"
-}
+unit_dir="$ROOT_DIR/deploy/systemd/system"
+target_dir=/etc/systemd/system
+units=(tjarvisd.service tjarvis-admin-next.service)
 
-kill_port_listener() {
-  local port=$1
-  if command -v fuser >/dev/null 2>&1; then
-    if fuser -n tcp -k "${port}" </dev/null >/dev/null 2>&1; then
-      echo "Cleared any listener on TCP port ${port}."
-    fi
+# Check both units before replacing either file. Leave masked units alone.
+for tool in install systemctl; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "Missing required command: $tool" >&2
+    exit 1
   fi
-}
+done
+for unit in "${units[@]}"; do
+  src="$unit_dir/$unit"
+  dst="$target_dir/$unit"
+  if [[ -L "$src" || ! -f "$src" || ! -s "$src" || ! -r "$src" ]]; then
+    echo "Expected a readable, nonempty unit file: $src" >&2
+    exit 1
+  fi
+  if [[ -L "$dst" || ( -e "$dst" && ! -f "$dst" ) ]]; then
+    echo "Refusing to replace a link or non-file: $dst" >&2
+    exit 1
+  fi
+done
 
-target tjarvis-admin-next.service
-target tjarvisd.service
+for unit in "${units[@]}"; do
+  install -m 0644 "$unit_dir/$unit" "$target_dir/$unit"
+done
 
-kill_port_listener 3090
-kill_port_listener 8788
-systemctl stop --now tjarvis-admin-next.service tjarvisd.service 2>/dev/null || true
+# Restart starts inactive units and applies changed definitions to active ones.
+# A conflicting listener may belong to another service. Leave it untouched.
+systemctl enable --no-reload "${units[@]}"
 systemctl daemon-reload
-systemctl enable --now tjarvisd.service tjarvis-admin-next.service
+systemctl restart "${units[@]}"
+for unit in "${units[@]}"; do
+  systemctl is-active --quiet "$unit"
+done
 
-systemctl status --no-pager --full tjarvisd.service tjarvis-admin-next.service
-
-echo "Installed and started system units from $(readlink -f "$ROOT_DIR/deploy/systemd/system/tjarvisd.service")"
-echo
-echo "If you also have user units enabled, turn them off to avoid port conflicts:"
-echo "  systemctl --user disable --now tjarvisd.service tjarvis-admin-next.service"
+echo "Installed and started the TJARVIS system units from $unit_dir"

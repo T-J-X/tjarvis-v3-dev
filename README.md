@@ -28,6 +28,8 @@ Next sends credentials to Rust using a POST form. The browser receives the signe
 
 ## Isolated checks
 
+Start with the [V3 readiness board](docs/STATUS.md#v3-readiness) and [agent guidance](AGENTS.md).
+
 [Run the fixture tests](docs/ISOLATED_VALIDATION.md) to exercise the CLI, daemon, workers and dashboard without a Discord account or an existing database.
 
 ## Safety Rules

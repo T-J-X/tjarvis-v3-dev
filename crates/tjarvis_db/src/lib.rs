@@ -1,4 +1,5 @@
 pub mod backups;
+mod endpoint;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -1440,9 +1441,10 @@ pub struct MusicTrackRecord {
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool> {
+    let endpoint = endpoint::Endpoint::parse(database_url)?;
     PgPoolOptions::new()
         .max_connections(10)
-        .connect(database_url)
+        .connect_with(endpoint.options()?)
         .await
         .context("failed to connect to PostgreSQL")
 }

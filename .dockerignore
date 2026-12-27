@@ -1,0 +1,7 @@
+# The daemon needs only the locked Rust workspace and embedded SQLx migrations.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/tjarvis*/Cargo.toml
+!crates/tjarvis*/src/**/*.rs
+!migrations/[0-9]*_*.sql

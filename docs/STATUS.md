@@ -1,5 +1,20 @@
 # Status
 
+## V3 readiness
+
+Use [PR #29](https://github.com/T-J-X/tjarvis-v3-dev/pull/29) on `review/v3-codex-readiness-20261226` against `main` for this review. Resolve the current head before working. The older entries below, including “Next”, are historical.
+
+### Evidence on 2026-12-27
+
+- Signed head `03abe8cec1178bfa8d0ad6324bd787a3cd3e92c6` passed [Source Validation](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52027799291) with 124 Rust and 42 Node tests. Both jobs tested tree `48dbab51f9181562b5777610faaf078fd886d032`. The separate [Security Audit](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52027799213) failed both jobs.
+- The initial dependency tree `ed7d053687489b9585ac9637c9a4536633856eaf` passed 124 Rust tests on 1.96.0, 42 Node tests and 89 browser checks locally. CI uses Rust 1.96.1 for source validation. npm reported zero affected packages. RustSec fell from 21 vulnerabilities to one on that tree.
+
+### Readiness checks
+
+- [x] SQLx 0.9.1 and libsqlite3-sys 0.40.0 clear RUSTSEC-2026-0459. The unfiltered local audit has zero vulnerabilities and five maintenance warnings. The [TLS fixture](ISOLATED_VALIDATION.md#postgresql-tls) checks hostname verification and backup routing.
+- [x] [Packaging checks](ISOLATED_VALIDATION.md#packaging-checks) cover the Docker context allowlist and the two named installer units. The installer no longer terminates port listeners. These checks use synthetic files and shell stubs.
+- [ ] Reconcile the [source and audit gates](ISOLATED_VALIDATION.md) with the exact candidate. Hand off the verified patch and evidence for [owner signing](../AGENTS.md#signing-handoff), then confirm hosted results on the signed revision.
+
 ## 2026-07-02
 
 - Owner approved a frontend architecture pivot after the Rust SSR admin still felt too generic and constrained for a 2026 product UI.

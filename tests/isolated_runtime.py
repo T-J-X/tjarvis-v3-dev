@@ -1,4 +1,4 @@
-"""Exercise the compiled V3 CLI and daemon using a new socket-only PostgreSQL.
+"""Exercise the compiled V3 CLI and daemon using a new isolated PostgreSQL.
 
 Requires local Docker, the postgres:18-alpine image, pg_dump and pg_restore 18.
 No application .env, existing database, Discord credentials or network needed.
@@ -43,7 +43,7 @@ def until(probe, description, timeout=60):
 
 
 @contextlib.contextmanager
-def postgres(work, env):
+def postgres(work, env, tls=False):
     socket_dir = work / "pg"
     require("," not in str(socket_dir) and len(os.fsencode(socket_dir / ".s.PGSQL.5432")) < 108,
             "Choose a shorter local TMPDIR without commas for the PostgreSQL Unix socket")
@@ -52,12 +52,17 @@ def postgres(work, env):
     # to this socket directory, mounted separately inside its container.
     socket_dir.chmod(0o1777)
     docker = ["docker", "--host=unix:///var/run/docker.sock"]
+    server = ["postgres:18-alpine", "-c", "listen_addresses="]
+    if tls:
+        from support.postgres_tls import tls_server
+
+        server = tls_server(work, env)
     container = subprocess.check_output([
         *docker, "run", "--detach", "--pull=never", "--rm", "--network=none",
         "--tmpfs", "/var/lib/postgresql:rw,size=512m",
         "--mount", f"type=bind,source={socket_dir},target=/fixture",
         "--env", "POSTGRES_HOST_AUTH_METHOD=trust", "--env", f"POSTGRES_DB={SOURCE}",
-        "postgres:18-alpine", "-c", "listen_addresses=",
+        *server,
         "-c", "unix_socket_directories=/var/run/postgresql,/fixture",
     ], text=True, env=env, cwd=work).strip()
     require(re.fullmatch(r"[a-f0-9]{64}", container), "Unexpected container ID")
@@ -85,7 +90,8 @@ def postgres(work, env):
         # Use an explicitly synthetic value on the trust-only connection so
         # SQLx and libpq have no need to consult a user's password file.
         host = quote(str(socket_dir), safe="/")
-        yield sql, f"postgresql://postgres:fixture@localhost:5432/{SOURCE}?host={host}"
+        url = f"postgresql://postgres:fixture@localhost:5432/{SOURCE}?host={host}"
+        yield sql, url, [*docker, "exec", "-i", container]
     finally:
         subprocess.run([*docker, "stop", "--time=5", container], cwd=work,
                        env=env, check=True, stdout=subprocess.DEVNULL)
@@ -230,6 +236,8 @@ def main():
     parser.add_argument("--bin-dir", type=Path, default=ROOT / "target" / "debug")
     parser.add_argument("--workspace-tests", action="store_true",
                         help="Also run the offline Rust suite including the opt-in PostgreSQL tests.")
+    parser.add_argument("--postgres-tls", action="store_true",
+                        help="Also test verify-full with a disposable OpenSSL 3 CA and loopback relay.")
     parser.add_argument("--dashboard", action="store_true",
                         help="Run the built Next dashboard with the isolated Rust fixture and Chromium.")
     args = parser.parse_args()
@@ -248,10 +256,14 @@ def main():
         for name in ["pg_dump", "pg_restore"]:
             version = subprocess.check_output([name, "--version"], text=True, env=clean, cwd=work)
             require(re.search(r"\b18\.", version), f"Use PostgreSQL 18 {name} for this test")
-        with postgres(work, clean) as (sql, url):
+        with postgres(work, clean, args.postgres_tls) as (sql, url, container_exec):
             env = {**clean, "TJARVIS_ENV": "test", "DATABASE_URL": url,
                    "TJARVIS_WRITE_MODE": "dry_run", "TJARVIS_BACKUP_DIR": str(work / "backups")}
             cli_smoke(binaries, work, env, sql)
+            if args.postgres_tls:
+                from support.postgres_tls import tls_smoke
+
+                tls_smoke(binaries, work, clean, sql, container_exec, SOURCE, GUILD)
             daemon_smoke(binaries, work, env, sql)
             if args.dashboard:
                 dashboard_smoke(binaries, work, clean, url)

@@ -1,7 +1,9 @@
 FROM rust:1.96-bookworm AS builder
 WORKDIR /app
-COPY . .
-RUN cargo build --release --bin tjarvisd
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY migrations/ migrations/
+RUN cargo build --locked --release --bin tjarvisd
 
 FROM debian:bookworm-slim
 RUN apt-get update \

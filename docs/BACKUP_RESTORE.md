@@ -2,6 +2,12 @@
 
 PostgreSQL is the source of truth. Keep the backup directory private and on a filesystem that supports hard links. Use PostgreSQL client tools compatible with the server version.
 
+## Connection identity
+
+Use an explicit `DATABASE_URL` for the pool and backup tools. For TCP, `host` is the server name checked by `sslmode=verify-full` and `hostaddr` is an optional numeric IP to dial. Either query order works. An address alone supplies both values. Use a single host or socket. Duplicate host options, socket/address combinations and implicit TCP redirects through `PGHOSTADDR` are rejected.
+
+Backup subprocesses start with a cleared environment. If the parent sets a nondefault `PGPORT` or `PGSSLMODE`, or supplies `PGSSLROOTCERT`, `PGSSLCERT` or `PGSSLKEY`, set the corresponding options explicitly in the URL. Otherwise backup creation and restore stop before contacting the database. See the [isolated TLS check](ISOLATED_VALIDATION.md#postgresql-tls).
+
 ## Create and verify
 
 - `tjarvisctl backup create` and the queued `backup.create` job use the same configured `DATABASE_URL`, including Unix socket overrides. They write a custom-format dump in a private staging directory under `TJARVIS_BACKUP_DIR`. A unique file appears in the backup list only after verification. On Unix, new dump files use mode `0600`.
