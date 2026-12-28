@@ -2,7 +2,31 @@
 
 ## V3 readiness
 
-Use [PR #29](https://github.com/T-J-X/tjarvis-v3-dev/pull/29) on `review/v3-codex-readiness-20261226` against `main` for this review. Resolve the current head before working. The older entries below, including “Next”, are historical.
+The V3 portable development scope is complete. Use the current `main`
+branch for maintenance; the prior readiness PR is merged and its review
+branch is no longer an active work queue. Keep V3 separate from V4.
+Live Discord installation and deployment have not been performed or
+accepted. The older entries below are historical.
+
+### Current evidence on 2026-12-28
+
+- Current main `a716fe7ed8e98f5cadfeb10638a5bdfbb36acb39`, tree
+  `46ab74d7f06e1a1bf0e2ae28b2174055d57ed568`, passed
+  [Source Validation](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52229081068)
+  and [Security Audit](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52229081085).
+- The finished owner-signed product baseline
+  `1ecbbae009b125c333173250ed50ba2857776731` passed both hosted
+  [source](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52107831294)
+  and [security](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52107831299)
+  checks. Subsequent README and scheduled-audit maintenance were merged
+  into main. The current main commit was rewritten by GitHub merge;
+  the original owner-signed commits remain distinct.
+- The scheduled audit failure on the previous README-only main was not
+  a dependency vulnerability: the scanner reported zero vulnerabilities
+  and five maintenance warnings before an issue-creation permission
+  error. The scheduled-only direct audit fixes that reporting path
+  without expanding token permissions. The next scheduled execution
+  remains to be confirmed; the current hosted push audit is green.
 
 ### Evidence on 2026-12-27
 
@@ -13,7 +37,8 @@ Use [PR #29](https://github.com/T-J-X/tjarvis-v3-dev/pull/29) on `review/v3-code
 
 - [x] SQLx 0.9.1 and libsqlite3-sys 0.40.0 clear RUSTSEC-2026-0459. The unfiltered local audit has zero vulnerabilities and five maintenance warnings. The [TLS fixture](ISOLATED_VALIDATION.md#postgresql-tls) checks hostname verification and backup routing.
 - [x] [Packaging checks](ISOLATED_VALIDATION.md#packaging-checks) cover the Docker context allowlist and the two named installer units. The installer no longer terminates port listeners. These checks use synthetic files and shell stubs.
-- [ ] Reconcile the [source and audit gates](ISOLATED_VALIDATION.md) with the exact candidate. Hand off the verified patch and evidence for [owner signing](../AGENTS.md#signing-handoff), then confirm hosted results on the signed revision.
+- [x] The [source and audit gates](ISOLATED_VALIDATION.md) passed on the owner-signed product baseline and current main, as recorded above. The [owner signing](../AGENTS.md#signing-handoff) rules still apply to future maintenance.
+- [ ] Optional live Discord and native deployment acceptance remain separate owner-controlled work; they are not part of the completed portable development scope.
 
 ## 2026-07-02
 
