@@ -68,4 +68,8 @@ The optional developer login is a test-only owner session for one synthetic guil
 - Never enable live Discord writes solely because a fixture test passed.
 - Read [agent guidance](AGENTS.md) before modifying the implementation.
 
+## Copyright and licensing
+
+TJARVIS V3 original source and documentation owned by TJX are all rights reserved. Public GitHub visibility is not an open-source or commercial-use license. See [the copyright notice](LICENSE.md); third-party materials remain under their own applicable terms.
+
 Created by TJX.
