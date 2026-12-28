@@ -1,41 +1,71 @@
+<div align="center">
+
 # TJARVIS V3
 
-Author: TJX
+**A self-hosted Discord administration platform by TJX**
 
-TJARVIS V3 is a clean Rust/PostgreSQL rebuild of TJX's private Discord platform.
+Rust · Axum · PostgreSQL · Next.js
 
-This repository is intentionally separate from every pre-V3 build. Legacy V1/V2 material is retired outside the active project tree and must not be read, copied, or used as a secret/config source.
+[Console](#the-console) · [Modules](#what-is-included) · [Architecture](#how-it-works) · [Validate](#validate-in-isolation)
 
-## First Foundation
+</div>
 
-- Rust workspace
-- PostgreSQL through Docker Compose
-- SQLx migrations
-- `tjarvisctl db migrate`
-- `tjarvisctl db check`
-- `tjarvisd` with `/health`, `/ready`, and `/api/status`
-- Dry-run write mode defaults
+TJARVIS V3 gives operators a single private console for Discord workflows, translation, events, permissions and operational checks. It is the standalone V3 implementation, separate from the larger modular SaaS under development in V4.
 
-## Admin Frontend
+> **Development-ready source, not a public bot service.** The signed V3 source baseline passed its hosted source validation and security audit on 27 December 2026. Deployment and live-guild acceptance remain separate owner-controlled steps.
 
-The Next.js console in `apps/admin` uses Rust/Axum for authentication, guild data and publishing decisions. The built-in Leptos console remains available when `TJARVIS_ADMIN_FRONTEND_ORIGIN` is unset. See [Next admin](docs/NEXT_ADMIN_FRONTEND.md) for the proxy contract and [the runbook](docs/RUNBOOK.md) for access policy.
+## The console
 
-## Developer admin login
+<img src="docs/readme-assets/v3-analytics.png" width="100%" alt="The TJARVIS V3 Analytics screen from the synthetic studio in Test mode, showing fixture audit entries by module." />
 
-The optional developer login grants an owner session only for the configured synthetic development guild. It is off by default and cannot be enabled in production. Both Next and Rust require explicit `TJARVIS_ENV=development` or `TJARVIS_ENV=test`, `TJARVIS_ADMIN_DEV_LOGIN_ENABLED=true`, `discord_rbac` admin mode, the exact `DISCORD_DEV_GUILD_ID`, and nonempty server-only `TJARVIS_ADMIN_DEV_LOGIN_USERNAME` and `TJARVIS_ADMIN_DEV_LOGIN_PASSWORD`. Restart both services after changing configuration; old developer sessions without a current credential binding are rejected.
+<p align="center">
+  <a href="docs/readme-assets/v3-overview.png"><strong>Full server console</strong></a> ·
+  <a href="docs/readme-assets/v3-account-mobile.png"><strong>Mobile account navigation</strong></a> ·
+  <a href="docs/readme-assets/PROVENANCE.md">Capture provenance</a>
+</p>
 
-Next sends credentials to Rust using a POST form. The browser receives the signed session cookie on success. Failed credentials return to the login page with `error=dev`. Removing the override disables existing developer sessions.
+These are authentic earlier V3 review captures, not mockups. The synthetic studio shows Test mode, fixture counts and actual readiness controls; its warning state is illustrative, not current production telemetry.
 
-## Isolated checks
+## What is included
 
-Start with the [V3 readiness board](docs/STATUS.md#v3-readiness) and [agent guidance](AGENTS.md).
+| Area | Current source and validation scope |
+| --- | --- |
+| Owner console | Next.js administration with Rust/Axum authentication and guild data. The built-in Leptos console is retained as a fallback. |
+| Translation and events | Route planning, translation mesh, provider checks, event feed ingestion and guarded announcement workflows. |
+| Community and moderation | Module settings, welcome/goodbye previews, polls, role workflows, ticket forms and moderation planning. Individual live execution remains gated. |
+| Data and operations | PostgreSQL migrations, CLI database checks, backups, restore guards, audit receipts and daemon health/readiness. |
+| Access | Separate shared-secret and signed-session authentication, dry-run defaults, and explicit guild/module/target checks before permitted live actions. |
 
-[Run the fixture tests](docs/ISOLATED_VALIDATION.md) to exercise the CLI, daemon, workers and dashboard without a Discord account or an existing database.
+## How it works
 
-## Safety Rules
+```mermaid
+flowchart LR
+    U["Operator"] --> N["Next.js admin"]
+    N --> A["Rust / Axum API"]
+    A --> D["PostgreSQL"]
+    A --> W["Worker and guarded delivery"]
+    W -. "Explicit live authorization" .-> G["Discord"]
+    A --> L["Leptos fallback console"]
+```
 
-- Do not commit `.env`.
-- Do not print or copy old secrets.
-- Use PostgreSQL as the production launch database.
-- Keep admin access private. Treat the shared-secret and signed-session modes as separate authentication contracts.
-- Discord output defaults to Test mode. Live requires explicit agreement from the daemon and the guild, followed by the applicable module and target checks.
+The browser is not execution authority. The backend decides access, validates the target and records receipts. Test mode is the default; live operations additionally require the daemon and guild to allow them, plus applicable module and target checks. See the [admin frontend contract](docs/NEXT_ADMIN_FRONTEND.md) and [operations runbook](docs/RUNBOOK.md).
+
+## Validate in isolation
+
+The [isolated validation guide](docs/ISOLATED_VALIDATION.md) contains safe commands for a disposable Linux workspace, including Rust, PostgreSQL TLS, backup/restore, packaging and the dashboard. The fixtures do not require real Discord credentials or an existing database.
+
+- [Source Validation, signed baseline](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52107831294)
+- [Security Audit, signed baseline](https://github.com/T-J-X/tjarvis-v3-dev/actions/runs/52107831299)
+
+The historical [status notes](docs/STATUS.md) document earlier milestones; the linked hosted runs are the signed source-readiness evidence.
+
+## Developer login and operational safety
+
+The optional developer login is a test-only owner session for one synthetic guild. It is disabled by default and rejected in production. Both services require an explicit development/test environment, RBAC mode, the expected guild ID and server-only credentials. Follow the [frontend contract](docs/NEXT_ADMIN_FRONTEND.md) before enabling it.
+
+- Do not commit environment files or copy old V1/V2 credentials.
+- Keep the admin console private; use PostgreSQL for production.
+- Never enable live Discord writes solely because a fixture test passed.
+- Read [agent guidance](AGENTS.md) before modifying the implementation.
+
+Created by TJX.
