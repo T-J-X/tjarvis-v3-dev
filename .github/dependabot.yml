@@ -8,6 +8,30 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: "fix(deps)"
+    groups:
+      # Keep the rendering runtime and TypeScript definitions in one review.
+      react-stack:
+        applies-to: version-updates
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        update-types:
+          - "minor"
+          - "patch"
+      routine-npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "cargo"
     directory: "/"
@@ -17,3 +41,27 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: "fix(deps)"
+    groups:
+      # Stable-major workspace dependencies can share minor and patch review.
+      stable-rust:
+        applies-to: version-updates
+        patterns:
+          - "anyhow"
+          - "clap"
+          - "regex"
+          - "serde"
+          - "serde_json"
+          - "thiserror"
+          - "tokio"
+          - "url"
+          - "uuid"
+        update-types:
+          - "minor"
+          - "patch"
+      # Other crates share patch review only; pre-1.0 minor changes can break APIs.
+      rust-patches:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
