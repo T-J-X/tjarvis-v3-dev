@@ -6,7 +6,7 @@ Use the [readiness board](docs/STATUS.md#v3-readiness) for current work and the 
 
 - The coordinator verifies the current PR head and base, preserves existing edits and assigns one writer per file. Keep Rust, dashboard and independent review work separate when running in parallel.
 - Rust owns guild authorization, write gates, jobs and PostgreSQL. The admin reviewer checks the compiled Next routes against synthetic fixtures. Follow [admin instructions](apps/admin/AGENTS.md) and the installed Next guides before editing the dashboard. The [existing preview rules](.agents/AGENTS.md) govern UI review links.
-- The reviewer checks the diff, audit results and package contents. Use synthetic data and disposable services only. Keep credentials, private messages, screenshots, archives and host configuration out of patches. Never run live provisioning or service installers as a test.
+- The reviewer checks the diff, audit results and package contents. Use synthetic data and disposable services only. Keep credentials, private messages, private screenshots, archives and host configuration out of patches. Owner-approved synthetic product screenshots may be included only in README documentation with reviewed provenance and no live data (see [README capture provenance](docs/readme-assets/PROVENANCE.md)). Never run live provisioning or service installers as a test.
 
 ## Skills and tools
 
