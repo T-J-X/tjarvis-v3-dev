@@ -23,9 +23,18 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Run cargo-audit
+        if: github.event_name != 'schedule'
         uses: rustsec/audit-check@v2.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      # The action attempts to create issues on schedule, requiring permissions this workflow must not gain.
+      # Use the same audited CLI directly; its default advisory DB fetch and vulnerability exit status are unchanged.
+      - name: Run scheduled cargo-audit
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          cargo install cargo-audit --version '=0.23.0' --locked
+          cargo audit --file ./Cargo.lock
 
   audit-js:
     name: Node.js Audit
