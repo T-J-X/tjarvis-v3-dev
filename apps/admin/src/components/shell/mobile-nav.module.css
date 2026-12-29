@@ -25,22 +25,7 @@
     box-shadow: inset 0 1px #ffffff14;
   }
   .appBar [data-size="icon-lg"] svg { width: 21px; height: 21px; }
-  .appBar [data-slot="badge"] {
-    font-size: 13px;
-    font-weight: 600;
-    padding: 4px 6px;
-    background: none;
-    color: var(--glass-ink);
-    border: 0;
-  }
   .title { display: grid; min-width: 0; align-content: center; min-height: 44px; }
-  .title strong, .title span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .title strong { font-family: var(--font-heading); font-size: 17px; letter-spacing: -.025em; line-height: 1.25; }
-  .title span { color: var(--glass-label); font-size: 13px; }
   .bottomNav {
     position: fixed;
     z-index: 35;
@@ -88,8 +73,6 @@
 }
 @media (max-width: 360px) {
   .appBar { gap: 5px; }
-  .title strong { font-size: 15px; }
-  .title span { font-size: 12px; }
   .bottomNav { padding: 4px; left: 6px; right: 6px; }
 }
 @media (forced-colors: active), (prefers-contrast: more) {

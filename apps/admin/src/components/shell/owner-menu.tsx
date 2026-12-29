@@ -22,13 +22,13 @@ export function OwnerMenu({ session, compact = false }: { session: AdminSession;
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
-          variant="outline"
-          className="gap-2 px-2.5"
+          variant="ghost"
+          className="account-trigger gap-2 px-2.5"
           aria-label={`Account menu for ${account.name}`}
           data-testid={compact ? "account-menu-compact" : "account-menu"}
         >
-          <Avatar className="size-6" aria-hidden>
-            <AvatarFallback className="text-[10px]">{account.initials}</AvatarFallback>
+          <Avatar className="size-7" aria-hidden>
+            <AvatarFallback className="text-xs font-bold">{account.initials}</AvatarFallback>
           </Avatar>
           {!compact && (
             <>
@@ -38,11 +38,11 @@ export function OwnerMenu({ session, compact = false }: { session: AdminSession;
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="account-menu w-56">
+      <DropdownMenuContent align="end" sideOffset={8} className="account-menu w-64">
         <DropdownMenuLabel className="font-normal">
           <div className="flex flex-col space-y-1">
-            <p className="text-sm font-medium wrap-anywhere" dir="auto">{account.name}</p>
-            <p className="text-xs text-muted-foreground">{account.role} · {account.label}</p>
+            <p className="text-base font-semibold wrap-anywhere" dir="auto">{account.name}</p>
+            <p className="text-sm text-muted-foreground">{account.role} · {account.label}</p>
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -52,7 +52,6 @@ export function OwnerMenu({ session, compact = false }: { session: AdminSession;
             <span>Sync Discord Data</span>
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href="/admin/tickets/studio">
             <TicketIcon className="mr-2 size-4" />

@@ -34,7 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { StatusIcon, StatusPill, type ReadinessState } from "@/components/shared/status";
+import { StatusIcon, StatusPill, loadedCount, type ReadinessState } from "@/components/shared/status";
 import {
   DiscordPreviewCard,
   GlassPanel,
@@ -853,8 +853,8 @@ export function EventsCalendarWorkbench({
           state={publishing.state}
         />
         <LiveDiscordCard
-          title="Live Discord"
-          detail={publishing.detail}
+          title="Discord delivery"
+          detail={publishing.state === "test-mode" ? "A preview does not post to a channel." : publishing.detail}
           state={publishing.state}
           indicators={[
             { id: "session", label: canWrite ? "Signed in" : "Login needed", state: canWrite ? "ready" : "needs-proof" },
@@ -1040,10 +1040,10 @@ function useEventsCalendarData(guildId: string) {
     eventsLabel: labelFromResult(eventsQuery.data, eventsQuery.isFetching),
     sourcesLabel: labelFromResult(sourcesQuery.data, sourcesQuery.isFetching),
     eventsDetail: eventsQuery.data?.ok
-      ? `${events.length} event summary record(s) are visible from the Rust API.`
+      ? loadedCount(events.length, "event")
       : protectedDetail(eventsQuery.data, "Event summaries have not loaded."),
     sourcesDetail: sourcesQuery.data?.ok
-      ? `${sources.length} event source record(s) are visible from the Rust API.`
+      ? loadedCount(sources.length, "source")
       : protectedDetail(sourcesQuery.data, "Event sources have not loaded."),
     seriesDetail: seriesQuery.data?.ok
       ? `${series.length} recurring series record(s) are visible.`
@@ -1087,7 +1087,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -1100,7 +1100,7 @@ function protectedDetail(result: ApiResult<unknown> | undefined, fallback: strin
     return fallback;
   }
   if (result.status === 401 || result.status === 403) {
-    return "Protected Rust data. Sign in once from the sidebar to inspect it.";
+    return "Sign in to view this server’s data.";
   }
   return result.error ?? `Rust returned HTTP ${result.status}.`;
 }

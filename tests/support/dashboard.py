@@ -130,6 +130,17 @@ def sign_in(page, origin):
     check(api(page, "admin/write-mode", mode)[0] == 409, "daemon rejects a disarmed Live request")
 
 
+def check_page_title(page):
+    expect(page.locator("main [data-console-banner]")).to_have_count(1)
+    check(page.locator("main h1").evaluate("""title => {
+        const banner = document.querySelector("main [data-console-banner]");
+        const style = getComputedStyle(title);
+        return style.textTransform === "uppercase" && parseFloat(style.letterSpacing) > 0
+            && style.borderTopWidth === "0px" && style.backgroundColor === "rgba(0, 0, 0, 0)"
+            && !banner.contains(title) && title.getBoundingClientRect().bottom <= banner.getBoundingClientRect().top;
+    }"""), "spaced page title outside and above the light banner")
+
+
 def publish_controls(page, queue):
     original = page.viewport_size
     actions = queue.locator("..").locator(":scope > button, :scope > a")
@@ -154,6 +165,18 @@ def publish_controls(page, queue):
                 })
             """), f"all event publishing labels fit at {width}px")
             check(menu.count() == 1 and menu.is_visible(), f"one account menu at {width}px")
+            indicator = page.locator("[data-publishing-state]:visible")
+            expect(indicator).to_have_count(1)
+            expect(indicator).to_have_attribute("data-publishing-state", "test-mode")
+            expect(indicator).to_have_text("Discord publishing: Test")
+            check_page_title(page)
+            check(indicator.evaluate("""mode => {
+                const box = mode.getBoundingClientRect();
+                const menu = [...document.querySelectorAll('button[aria-label^="Account menu for"]')]
+                    .find(el => el.getClientRects().length)?.getBoundingClientRect();
+                return menu && box.left >= 0 && box.right <= innerWidth
+                    && (box.right <= menu.left || box.bottom <= menu.top || box.top >= menu.bottom);
+            }"""), f"one clear publishing indicator beside the account menu at {width}px")
     finally:
         page.set_viewport_size(original)
 
@@ -291,8 +314,8 @@ def events_studio(page):
           "worker completed one dry run at the selected destination")
     # Both data sources can finish loading in either order. A shared React key
     # used to leave an extra Loading indicator behind after a refresh.
-    indicators = studio.get_by_role("list", name="Live Discord checks").get_by_role("listitem")
-    expect(indicators).to_have_text(["Signed in", "Sources · Rust data", "Events · Rust data"])
+    indicators = studio.get_by_role("list", name="Discord delivery checks").get_by_role("listitem")
+    expect(indicators).to_have_text(["Signed in", "Sources · Loaded", "Events · Loaded"])
     print("Dashboard passed: exactly one current status per Events data source", flush=True)
     step("Source")
     button("Pause", group).click()
@@ -322,6 +345,7 @@ def check_navigation(page, origin):
     page.goto(origin + "/admin", wait_until="domcontentloaded")
     desktop = page.get_by_role("navigation", name="Primary admin navigation")
     expect(desktop.locator("[aria-current]")).to_have_text("Overview")
+    check_page_title(page)
     skip = page.get_by_role("link", name="Skip to main content")
     page.keyboard.press("Tab")
     expect(skip).to_be_focused()
@@ -357,7 +381,9 @@ def check_navigation(page, origin):
     search.press("Enter")
     page.wait_for_url("**/admin/onboarding/studio")
     expect(page.locator("main h1")).to_have_text("Welcome Studio")
-    expect(page.locator(".studio-builder-shell-header [data-slot=card-title]")).to_have_text("Welcome Studio")
+    expect(page.locator("#studio-task")).to_have_text("Welcome members")
+    breadcrumb = page.get_by_role("navigation", name="Breadcrumb")
+    expect(breadcrumb.locator("[aria-current]")).to_have_text("Welcome Studio")
     expect(desktop.locator("[aria-current]")).to_have_text("Welcome Studio")
     print("Dashboard passed: Enter opens the highlighted result with one Studio suffix", flush=True)
 
@@ -430,7 +456,7 @@ def check_dashboard(page, origin):
     page.goto(origin + "/admin/publishing", wait_until="domcontentloaded")
     mode = page.get_by_label("Discord publishing mode")
     expect(mode.get_by_text("Live Discord", exact=True)).to_be_disabled()
-    expect(mode.get_by_text("Test mode", exact=True)).to_have_attribute("data-state", "on")
+    expect(mode.get_by_text("Preview only", exact=True)).to_have_attribute("data-state", "on")
     account = page.get_by_test_id("account-menu")
     expect(account).to_have_accessible_name("Account menu for fixture")
     account.click()
@@ -486,6 +512,7 @@ def check_dashboard(page, origin):
     check_tabs(page, "desktop Events")
 
     page.goto(origin + "/admin/logs", wait_until="domcontentloaded")
+    check_page_title(page)
     audit = page.get_by_label("Audit entries", exact=True)
     expect(audit.locator("tbody tr").first).to_be_visible()
     status, body = api(page, f"logs?guild_id={GUILD}&limit=100&summary=true")
@@ -502,6 +529,7 @@ def check_dashboard(page, origin):
     check(0 < expected < len(logs), "search filters persisted events")
 
     page.goto(origin + "/admin/analytics", wait_until="domcontentloaded")
+    check_page_title(page)
     counts = page.get_by_label("Activity totals", exact=True).locator("[data-slot=card-content] > div")
     expected = [len(logs), len({row["action"] for row in logs}),
                 len({row["module_key"] for row in logs if row["module_key"]})]
@@ -609,9 +637,10 @@ def compact_studios(page, origin):
         footer = page.locator(".studio-command-card .home-card-actions")
         expect(footer.get_by_role("link", name="Run Doctor")).to_be_visible()
         check_tabs(page, f"compact {route}")
+        check_page_title(page)
         check(footer.evaluate("""
             footer => {
-                const bounds = footer.closest('[data-slot="card"]').getBoundingClientRect();
+                const bounds = footer.closest(".studio-command-card").getBoundingClientRect();
                 const links = Array.from(footer.querySelectorAll("a"));
                 return links.length === 2 && links.every(link => {
                     const rect = link.getBoundingClientRect();
@@ -624,7 +653,7 @@ def compact_studios(page, origin):
     check_tabs(page, "compact Proof")
     proof = page.locator(".studio-builder-proof")
     expect(proof.get_by_text("Signed in", exact=True)).to_be_visible()
-    expect(proof.get_by_text("Test mode", exact=True)).to_be_visible()
+    expect(proof.get_by_text("No Discord post", exact=True)).to_be_visible()
     check(proof.locator("article").evaluate_all("""
         items => items.length === 3 && items.every(item => {
             const text = item.querySelector("div").getBoundingClientRect();
@@ -634,6 +663,23 @@ def compact_studios(page, origin):
                 (text.bottom <= badge.top || text.right <= badge.left);
         })
     """), "studio proof shows session and mode without overlapping text at 320px")
+
+    # A page may fit the viewport even when a fixed-width publishing panel
+    # covers the neighbouring tools. Check both columns and their contents.
+    for route in ["guilds", "polls", "automod", "settings"]:
+        page.goto(f"{origin}/admin/{route}/studio", wait_until="domcontentloaded")
+        panels = page.locator(".studio-builder-panel")
+        expect(panels).to_have_count(2)
+        check(panels.evaluate_all("""
+            panels => {
+                const [tools, checks] = panels.map(p => p.getBoundingClientRect());
+                return tools.bottom <= checks.top && panels.every(panel => {
+                    const bounds = panel.getBoundingClientRect();
+                    return bounds.left >= 0 && bounds.right <= innerWidth &&
+                        panel.scrollWidth <= panel.clientWidth + 1;
+                });
+            }
+        """), f"{route} tools and publishing checks stack without overlap at 320px")
 
 
 def rust_console(page, backend):
@@ -647,6 +693,11 @@ def rust_console(page, backend):
     def open_section(section):
         page.goto(f"{backend}/admin/{section}?guild_id={GUILD}", wait_until="domcontentloaded")
         expect(page.locator("body")).to_have_attribute("data-tj-write-mode", "test_mode")
+        mode = page.locator("[data-publishing-state]:visible")
+        expect(mode).to_have_count(1)
+        expect(mode).to_have_attribute("data-publishing-state", "test_mode")
+        expect(mode).to_have_text("Discord publishing: Test")
+        check_page_title(page)
 
     def submit(button, suffix):
         with page.expect_response(lambda r: r.request.method == "POST" and
@@ -678,6 +729,19 @@ def rust_console(page, backend):
         submit(page.locator('[data-tj-action="send-webhook"]').first, "/send")
         open_section("role-panels")
         submit(page.locator('[data-tj-action="publish-role-panel"]').first, "/publish")
+
+        original = page.viewport_size
+        try:
+            page.set_viewport_size({"width": 320, "height": 720})
+            for route in ["overview", "webhooks", "settings"]:
+                open_section(route)
+                check(page.locator(".audit-list li").evaluate_all("""
+                    entries => entries.length > 0 && document.documentElement.scrollWidth <= innerWidth
+                        && entries.every(entry => entry.scrollWidth <= entry.clientWidth + 1
+                            && entry.getBoundingClientRect().right <= innerWidth)
+                """), f"{route} audit details fit at 320px")
+        finally:
+            page.set_viewport_size(original)
     finally:
         page.unroute(backend + "/**", inspect)
 

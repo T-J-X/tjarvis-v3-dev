@@ -42,7 +42,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StatusIcon, StatusPill, loadedCount, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import { hasId, postingIntent, validPostingStatus } from "./posting-intent";
@@ -123,7 +123,7 @@ const defaultMessage = "Week ahead is ready.\nCheck the events channel for dates
 
 const statusOptions = [
   { value: "active", label: "Live" },
-  { value: "dry_run", label: "Test mode" },
+  { value: "dry_run", label: "Preview only" },
   { value: "disabled", label: "Disabled" },
   { value: "failed", label: "Failed" },
   { value: "blocked", label: "Blocked" },
@@ -368,7 +368,7 @@ export function PostingIdentitiesWorkbench({
           steps={[
             { label: "Configure", detail: "Name and channel", state: aliasName.trim() && effectiveChannelId ? "ready" : "watch" },
             { label: "Preview", detail: "Discord identity", state: previewName ? "ready" : "watch" },
-            { label: activeWebhook && sendLive(activeWebhook) ? "Send live" : "Send test", detail: publishing.label, state: publishing.state },
+            { label: activeWebhook && sendLive(activeWebhook) ? "Send live" : "Send test", detail: publishing.state === "test-mode" ? "No Discord post" : publishing.label, state: publishing.state },
             { label: "Proof", detail: registry.deliveries.length ? "Receipt saved" : "No receipts", state: registry.deliveriesState },
             { label: "Set live", detail: "Explicit status", state: activeWebhook && webhookState(activeWebhook) === "ready" ? "ready" : "needs-proof" },
           ]}
@@ -377,7 +377,7 @@ export function PostingIdentitiesWorkbench({
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Create posting identity</FieldLegend>
           <FieldDescription>
-            {createLive ? "Creating this identity provisions a Discord webhook in the selected channel." : "A test identity stays in Rust without creating a Discord webhook."}
+            {createLive ? "Creating this identity provisions a Discord webhook in the selected channel." : "A test identity is saved without creating a Discord webhook."}
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
@@ -446,7 +446,7 @@ export function PostingIdentitiesWorkbench({
                   <TableCell>
                     <IdentityAvatar name={webhook.name} avatarUrl={webhook.avatar_url} />
                   </TableCell>
-                  <TableCell>{webhook.discord_webhook_id ? "Webhook ready" : "Test mode record"}</TableCell>
+                  <TableCell>{webhook.discord_webhook_id ? "Webhook ready" : "Preview record"}</TableCell>
                   <TableCell>
                     <StatusPill state={webhookState(webhook)}>{recordStatusLabel(webhook.status)}</StatusPill>
                   </TableCell>
@@ -493,9 +493,6 @@ export function PostingIdentitiesWorkbench({
             <p className="context-label">Live Discord Preview</p>
             <h3>Alias output</h3>
           </span>
-          <StatusPill state={publishing.state}>
-            {publishing.label}
-          </StatusPill>
         </div>
         <DiscordIdentityPreview name={previewName} avatarUrl={previewAvatar} content={sampleMessage} />
         <StudioLifecyclePreview
@@ -687,7 +684,7 @@ export function PostingIdentitiesProof({
             <strong>{row.label}</strong>
             <p>{row.detail}</p>
           </div>
-          <StatusPill state={row.state}>{row.label === "Write mode" ? publishing.label : proofLabel(row.state)}</StatusPill>
+          <StatusPill state={row.state}>{row.label === "Write mode" && publishing.state !== "test-mode" ? publishing.label : proofLabel(row.state)}</StatusPill>
         </article>
       ))}
     </div>
@@ -831,7 +828,7 @@ function usePostingIdentityData(guildId: string) {
     deliveriesState: deliveriesQuery.data?.ok ? receiptState(deliveries[0]) : stateFromResult(deliveriesQuery.data, deliveriesQuery.isFetching),
     webhooksLabel: labelFromResult(webhooksQuery.data, webhooksQuery.isFetching),
     webhooksDetail: webhooksQuery.data?.ok
-      ? `${webhooks.length} webhook identity record(s) are visible from Rust.`
+      ? loadedCount(webhooks.length, "posting identity", "posting identities")
       : protectedDetail(webhooksQuery.data, "Webhook identities have not loaded."),
     channelsDetail: channelsQuery.data?.ok
       ? `${channelOptions.length} sendable channel(s) are available.`
@@ -875,7 +872,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -888,7 +885,7 @@ function protectedDetail(result: ApiResult<unknown> | undefined, fallback: strin
     return fallback;
   }
   if (result.status === 401 || result.status === 403) {
-    return "Protected Rust data. Sign in once from the sidebar to inspect it.";
+    return "Sign in to view this server’s data.";
   }
   return result.error ?? `Rust returned HTTP ${result.status}.`;
 }
@@ -917,7 +914,7 @@ function proofLabel(state: ReadinessState) {
     return "Blocked";
   }
   if (state === "test-mode") {
-    return "Test mode";
+    return "Preview";
   }
   return "Watch";
 }

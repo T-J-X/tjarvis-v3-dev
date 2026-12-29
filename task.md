@@ -2,6 +2,14 @@
 
 The [readiness board](docs/STATUS.md#v3-readiness) tracks wider project work. This review covers only the existing V3 console. Use the [dashboard skill](.agents/skills/v3-dashboard-review/SKILL.md) and [isolation guide](docs/ISOLATED_VALIDATION.md).
 
+## Page headings and publishing status after PR #55
+
+- [x] Base `cloud/v3-visual-finish-2d63c9e` on signed `main` at `2d63c9ecbce947b5ad5d3ad2caf29268ccf8b672`, tree `ddee2c92dc7070824d3c2b24435a51a0aa06b282`. Keep both login pages, permissions and publishing rules unchanged.
+- [x] Put one spaced uppercase page heading on navy above the light banner. Keep one visible publishing state. Preserve the channel graph, the orbit mark and reduced motion. Edit palette and title tokens in `apps/admin/src/components/control-map-shell.module.css`, the heading in `shell/page-header.tsx`, the task banner in `console/task-banner.tsx` and the glass in `shell/navigation-glass.module.css` under the same components directory. Standalone styles live in `crates/tjarvis_ui/src/console.css`.
+- [x] On admin tree `3c168e9097164fed65f196256bbe7fd3c3036549`, run `npm run check` and `npm test` in `apps/admin` (45 passed). On UI tree `2e9e5ef54fc8d4336337c681da8fba9ac447873b`, run `cargo fmt --check -p tjarvis_ui`, `cargo test --locked --offline -p tjarvis_ui --lib` (2 passed) and rebuild the `tjarvis_web` example `isolated_dashboard`.
+- [x] Run `dashboard_smoke` in `tests/support/dashboard.py` (blob `1294caced4d39fe076e26e952ef05cf75061afb0`) with that example, Chromium and disposable PostgreSQL. All 143 checks passed. The private browser review covers 110 views at 1440 and 390 px, including alternate paths and open menus. All 214 non-login frames have one heading outside and above the banner. All 206 signed-in frames have one Test indicator.
+- [ ] Review the private comparison before owner-local signing. Confirm the current base, reconcile any parallel edits and replay the source patch against the exact parent. Native devices and live delivery remain separate checks.
+
 ## Approved Translation Mesh typography after PR #54
 
 - Work on `cloud/v3-mesh-osd-0ac84ee` from verified `main` at `0ac84ee79e08b8b67cfdd5406ddfe6b571415955`. The tree matches the signed PR #54 head below. Prior trees remain available for the Settings and studios review (`da4454756698744656c0c7fbf7ce3ab859435951`) and typography A (`6ffdd49ed23566d4704d09a64303acb6bd448aa1`).

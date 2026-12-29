@@ -1,12 +1,16 @@
 import Link from "next/link";
+import glass from "@/components/shell/navigation-glass.module.css";
 
 export default function GdprPage() {
   return (
     <main className="legal-page">
       <Link href="/admin" className="legal-brand">TJARVIS V3</Link>
+      <h1>GDPR</h1>
       <article>
-        <p className="context-label">GDPR</p>
-        <h1>Self-hosted control for Discord server owners.</h1>
+        <header className="legal-summary" data-console-banner>
+          <h2>Self-hosted control for Discord server owners.</h2>
+          <div className={glass.seam} aria-hidden="true" />
+        </header>
         <p>
           TJX provides TJARVIS as a self-hosted Discord server tool. The server owner
           controls which guild features are enabled and which Discord channels, roles,

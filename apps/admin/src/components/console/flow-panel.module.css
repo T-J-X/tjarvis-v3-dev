@@ -1,14 +1,11 @@
 .moduleSummary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  color: var(--text-soft);
-  font-size: 13px;
+  gap: 12px;
+  font: 600 15px/1.3 var(--font-sans);
 }
-.moduleSummary > span { display: flex; align-items: center; gap: 12px; }
-.moduleSummary [data-slot="progress"] { width: 100px; }
+.moduleSummary [data-slot="progress"] { width: 100px; background: #bbc6d7; }
+.moduleSummary [data-slot="progress"] [data-slot="progress-indicator"] { background: var(--console-reflection); }
 .planned { display: grid; gap: 14px; margin-top: 14px; }
 .planned h2 { margin: 3px 0; font-size: 22px; font-weight: 700; }
 

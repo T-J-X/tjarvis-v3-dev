@@ -16,7 +16,7 @@ import { OverviewHero, RightStatusRail, WorkflowCard, type ProofItem } from "@/c
 import { cn } from "@/lib/utils";
 import styles from "./overview-page.module.css";
 
-import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
+import { useApiHealth } from "@/components/shared/api-health-provider";
 
 export function OverviewPage({ overview }: { overview: AdminOverview }) {
   const health = useApiHealth();
@@ -92,7 +92,7 @@ function overviewRailItems(overview: AdminOverview, health: import("@/components
   if (health.status === "healthy" && proofItems.length) return proofItems;
   return [
     {
-      label: "Rust API",
+      label: "Server connection",
       detail: health.status === "healthy" ? "Connected to this server." : "Showing the last available data.",
       state: health.status === "healthy" ? "ready" : "needs-proof",
     },
@@ -278,7 +278,6 @@ export function StudioShelf() {
 }
 
 export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
-  const publishing = usePublishingStatus();
   const proofQueue = overview.launchGates.map((gate) => ({ ...gate, state: toReadiness(gate.state) }));
   return (
     <section id="launch-checks" tabIndex={-1} className={cn(styles.panel, styles.proofQueuePanel)}>
@@ -287,9 +286,6 @@ export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
           <p className="context-label">Proof Queue</p>
           <h2>Launch Checks</h2>
         </div>
-        <StatusPill state={publishing.state}>
-          {publishing.label}
-        </StatusPill>
       </div>
       <ScrollArea className={styles.proofScroll}>
         <div className={styles.proofQueue}>

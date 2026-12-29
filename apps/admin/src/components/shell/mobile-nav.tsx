@@ -4,13 +4,13 @@ import type { AdminOverview } from "@/lib/admin-types";
 import type { AdminSession } from "@/lib/admin-auth";
 import { primaryAreas } from "@/components/data/modules-data";
 import { primaryActive } from "@/components/data/route-helpers";
-import { StatusPill } from "@/components/shared/status";
-import { usePublishingStatus } from "@/components/shared/api-health-provider";
+import { PublishingIndicator } from "./page-header";
 import { DiscordSessionButton } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { OwnerMenu } from "@/components/shell/owner-menu";
 import { cn } from "@/lib/utils";
 import glass from "./navigation-glass.module.css";
+import { BrandIdentity } from "./brand";
 import styles from "./mobile-nav.module.css";
 
 export function MobileAppBar({
@@ -24,17 +24,13 @@ export function MobileAppBar({
   returnTo: string;
   isSessionFetching: boolean;
 }) {
-  const publishing = usePublishingStatus();
   return (
     <header className={cn(styles.appBar, glass.pane)}>
       <ModuleDrawer overview={overview} trigger="menu" />
       <Link href="/admin" className={styles.title}>
-        <strong>TJARVIS V3</strong>
-        <span dir="auto">{overview.guildName}</span>
+        <BrandIdentity guildName={overview.guildName} />
       </Link>
-      <StatusPill state={publishing.state} title={publishing.detail}>
-        {publishing.state === "live" ? "Live" : publishing.state === "test-mode" ? "Test" : publishing.label}
-      </StatusPill>
+      <PublishingIndicator />
       <DiscordSessionButton
         overview={overview}
         session={session}

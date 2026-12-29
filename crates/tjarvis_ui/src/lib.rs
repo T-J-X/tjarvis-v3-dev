@@ -576,6 +576,14 @@ pub fn render_admin_page(model: AdminUiModel) -> String {
     let nav = render_nav(model.active_page, &model.guild_id);
     let active_icon = nav_icon(model.active_page);
     let page_description = page_description(model.active_page);
+    let server_name = model
+        .guilds
+        .iter()
+        .find(|guild| guild.guild_id == model.guild_id)
+        .and_then(|guild| guild.name.as_deref())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Server console")
+        .to_owned();
     let status_cards = render_status_cards(&model);
     let module_banner = render_module_banner(&model);
     let body = render_page_body(&model);
@@ -590,6 +598,7 @@ pub fn render_admin_page(model: AdminUiModel) -> String {
     };
     let admin_mode = model.status.admin_mode.clone();
     let write_mode = model.status.write_mode.clone();
+    let publishing = publishing_label(&write_mode);
     let guild_id = model.guild_id.clone();
     let overview_href = format!("/admin?guild_id={}", escape_html(&model.guild_id));
     let account_menu = render_account_menu(&model.guild_id, &auth_action);
@@ -637,19 +646,21 @@ pub fn render_admin_page(model: AdminUiModel) -> String {
                         </div>
                     </aside>
                     <main class="main">
+                        <h1 class="page-heading">{model.active_page.title()}</h1>
                         <header class="topbar">
-                            <div class="topbar-title">
+                            <div class="topbar-title" data-console-banner="">
                                 <span class="topbar-icon" inner_html=active_icon.clone()></span>
                                 <div>
-                                    <p class="micro">"Server Console"</p>
-                                    <h1>{model.active_page.title()}</h1>
+                                    <h2 dir="auto">{server_name}</h2>
                                     <p class="page-desc">{page_description}</p>
                                 </div>
                             </div>
                             <div class="top-status">
                                 <span class=status_class(model.status.database_ready)>"DB"</span>
                                 <span class=status_class(model.status.discord_configured)>"Discord"</span>
-                                <span class=write_mode_class(&model.status.write_mode)>{model.status.write_mode.clone()}</span>
+                                <span class=write_mode_class(&model.status.write_mode) data-publishing-state=model.status.write_mode.clone()>
+                                    <span class="sr-only">"Discord publishing: "</span>{publishing}
+                                </span>
                                 <span inner_html=account_menu.clone()></span>
                             </div>
                         </header>
@@ -819,7 +830,9 @@ fn render_legal_page(title: &str, eyebrow: &str, body: &str) -> String {
           </head>
           <body>
             <main class="legal-shell">
+              <h1 class="page-heading">{title}</h1>
               <article class="legal-panel">
+                <div class="legal-banner" data-console-banner>
                 <a class="brand legal-brand" href="/admin" aria-label="TJARVIS admin">
                   <span class="brand-logo" aria-hidden="true">
                     <span class="brand-logo__core">
@@ -835,9 +848,8 @@ fn render_legal_page(title: &str, eyebrow: &str, body: &str) -> String {
                     <span class="brand-logo__version">V3</span>
                   </span>
                 </a>
-                <p class="micro">{eyebrow}</p>
-                <h1>{title}</h1>
-                <p class="legal-updated">Effective {year}</p>
+                <p class="legal-updated">{eyebrow} · Effective {year}</p>
+                </div>
                 {body}
               </article>
               {footer}
@@ -906,7 +918,7 @@ fn page_description(page: AdminPage) -> &'static str {
         AdminPage::Levels => "XP settings, rewards, leaderboards, and level role controls.",
         AdminPage::Birthdays => "Birthday profiles, privacy, previews, and announcement controls.",
         AdminPage::Reputation => "Reputation and economy records for community operations.",
-        AdminPage::Webhooks => "Webhook registry, checks, test mode tests, and delivery logs.",
+        AdminPage::Webhooks => "Review webhooks, run checks and inspect delivery logs.",
         AdminPage::Logs => "Audit timeline for admin and worker actions.",
         AdminPage::Doctor => "Permission and readiness checks before live Discord writes.",
         AdminPage::Backups => "Backup files, verification state, and restore posture.",
@@ -1209,23 +1221,19 @@ fn render_status_cards(model: &AdminUiModel) -> String {
     format!(
         r#"
         <div class="status-grid">
-          <article class="metric"><span>Instance</span><strong>{instance}</strong><small>{env}</small></article>
-          <article class="metric"><span>Write Mode</span><strong>{write_mode}</strong><small>Discord writes gated</small></article>
-          <article class="metric"><span>Database</span><strong>{database}</strong><small>{bind}</small></article>
+          <article class="metric"><span>Instance</span><strong>{instance}</strong><small>Environment · {env}</small></article>
+          <article class="metric"><span>Database</span><strong>{database}</strong></article>
           <article class="metric"><span>Discord</span><strong>{discord}</strong><small>{intents} intents</small></article>
-          <article class="metric"><span>Admin</span><strong>{private}</strong><small>{health} · {admin_mode}</small></article>
+          <article class="metric"><span>Admin</span><strong>{private}</strong><small>Health · {health}</small></article>
         </div>
         "#,
         instance = escape_html(&model.status.instance_name),
         env = escape_html(&model.status.environment),
-        write_mode = escape_html(&model.status.write_mode),
         database = database,
-        bind = escape_html(&model.status.bind_addr),
         discord = discord,
         intents = model.status.required_intents.len(),
         private = private,
         health = escape_html(&model.status.health_status),
-        admin_mode = escape_html(&model.status.admin_mode),
     )
 }
 
@@ -1521,7 +1529,7 @@ fn render_overview(model: &AdminUiModel) -> String {
               <div class="command-centre__copy">
                 <p class="micro">Owner Console</p>
                 <h3>Today's server work, without the maze.</h3>
-                <p>Start with the safe action, then jump to the exact module that needs attention. TJARVIS keeps test mode, Doctor, webhooks, translation, events, roles, tickets, and community workflows visible from one surface.</p>
+                <p>Review the next action, check server access and open the module that needs attention.</p>
               </div>
               {next_action}
             </div>
@@ -1858,7 +1866,6 @@ fn render_setup(model: &AdminUiModel) -> String {
                 <div><dt>Environment</dt><dd>{env}</dd></div>
                 <div><dt>Bind</dt><dd>{bind}</dd></div>
                 <div><dt>Guild</dt><dd>{guild}</dd></div>
-                <div><dt>Write mode</dt><dd>{write_mode}</dd></div>
               </dl>
             </article>
             <article class="panel">
@@ -1868,7 +1875,7 @@ fn render_setup(model: &AdminUiModel) -> String {
           </div>
           <div class="grid two">
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -1887,7 +1894,6 @@ fn render_setup(model: &AdminUiModel) -> String {
         env = escape_html(&model.status.environment),
         bind = escape_html(&model.status.bind_addr),
         guild = escape_html(&model.guild_id),
-        write_mode = escape_html(&model.status.write_mode),
         discord = if model.status.discord_configured {
             "configured"
         } else {
@@ -2306,7 +2312,7 @@ fn render_guide(model: &AdminUiModel) -> String {
         guide_step(
             5,
             "Preview output",
-            "Test modes and Discord previews exist before live publishing.",
+            "Review a dry run and a Discord preview before publishing.",
             preview_ready,
             "translation",
             &model.guild_id,
@@ -2353,7 +2359,7 @@ fn render_guide(model: &AdminUiModel) -> String {
         guide_check(
             "Live mode confirmed",
             live_confirmed,
-            &model.status.write_mode,
+            "Review the current publishing setting before posting to Discord.",
         ),
         guide_check(
             "Test guild smoke completed",
@@ -2447,7 +2453,6 @@ fn render_guide(model: &AdminUiModel) -> String {
               <div><dt>Channels</dt><dd>{channels}</dd></div>
               <div><dt>Roles</dt><dd>{roles}</dd></div>
               <div><dt>Webhooks</dt><dd>{webhook_ready}/{webhook_total}</dd></div>
-              <div><dt>Write mode</dt><dd>{write_mode}</dd></div>
             </dl>
           </article>
           <div class="guide-layout">
@@ -2498,7 +2503,6 @@ fn render_guide(model: &AdminUiModel) -> String {
         roles = model.roles.len(),
         webhook_ready = model.webhook_ready_count,
         webhook_total = model.webhook_count,
-        write_mode = escape_html(&model.status.write_mode),
         translation_groups = model.translation_group_count,
         translation_routes = model.translation_route_count,
         mesh_issues = model.translation_mesh_issue_count + model.translation_mesh_blocked_count,
@@ -2848,7 +2852,6 @@ fn render_webhooks(model: &AdminUiModel) -> String {
             <dl class="kv">
               <div><dt>Registered webhooks</dt><dd>{total}</dd></div>
               <div><dt>Ready webhooks</dt><dd>{ready}</dd></div>
-              <div><dt>Write mode</dt><dd>{write_mode}</dd></div>
               <div><dt>Permission readiness</dt><dd class="{doctor_class}">{doctor}</dd></div>
               <div><dt>Text channels</dt><dd>{channels}</dd></div>
               <div><dt>Manage Webhooks ready</dt><dd>{manage_ready}</dd></div>
@@ -2856,7 +2859,7 @@ fn render_webhooks(model: &AdminUiModel) -> String {
           </article>
           <div class="grid two">
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -2869,7 +2872,7 @@ fn render_webhooks(model: &AdminUiModel) -> String {
                 <div><strong>Sync</strong><p>Refresh channels first so Manage Webhooks readiness is current.</p></div>
                 <div><strong>Create</strong><p>Choose a channel and create a TJARVIS-owned webhook identity.</p></div>
                 <div><strong>Check</strong><p>Run health checks before relying on live event or translation delivery.</p></div>
-                <div><strong>Send</strong><p>Use test mode/live gated sends for final Discord formatting checks.</p></div>
+                <div><strong>Send</strong><p>Preview the message before sending it to Discord.</p></div>
               </div>
             </article>
           </div>
@@ -2879,7 +2882,7 @@ fn render_webhooks(model: &AdminUiModel) -> String {
               {create_form}
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Test mode Message Test</h2><span>no Discord post</span></div>
+              <div class="panel-head"><h2>Message preview</h2><span>no Discord post</span></div>
               {test_form}
             </article>
           </div>
@@ -2895,7 +2898,6 @@ fn render_webhooks(model: &AdminUiModel) -> String {
         "#,
         ready = model.webhook_ready_count,
         total = model.webhook_count,
-        write_mode = escape_html(&model.status.write_mode),
         doctor_class = readiness_class(model.doctor.overall),
         doctor = readiness_text(model.doctor.overall),
         channels = text_channel_count(model),
@@ -2945,7 +2947,7 @@ fn render_webhook_test_form(model: &AdminUiModel) -> String {
         <form class="stack" data-tj-action="test-webhook" data-guild-id="{guild_id}">
           <label><span>Channel</span><select name="channel_id">{channels}</select></label>
           <label><span>Message</span><textarea name="content" rows="5" required>TJARVIS webhook test mode is ready.</textarea></label>
-          <button class="table-action" type="submit">Test mode test</button>
+          <button class="table-action" type="submit">Run preview</button>
         </form>
         "#,
         guild_id = escape_html(&model.guild_id),
@@ -2995,7 +2997,7 @@ fn render_webhook_table(model: &AdminUiModel) -> String {
                     .discord_webhook_id
                     .as_deref()
                     .map(escape_html)
-                    .unwrap_or_else(|| "test mode".to_owned()),
+                    .unwrap_or_else(|| "No Discord ID".to_owned()),
                 last_checked = fmt_time(webhook.last_checked_at),
                 last_error = escape_html(webhook.last_error.as_deref().unwrap_or("none")),
             )
@@ -3044,7 +3046,7 @@ fn render_settings(model: &AdminUiModel) -> String {
         r#"
         <div class="grid">
           <article class="panel">
-            <div class="panel-head"><h2>Runtime Settings</h2><span>{write_mode}</span></div>
+            <div class="panel-head"><h2>Runtime Settings</h2></div>
             <dl class="kv">
               <div><dt>Instance</dt><dd>{instance}</dd></div>
               <div><dt>Environment</dt><dd>{environment}</dd></div>
@@ -3100,7 +3102,6 @@ fn render_settings(model: &AdminUiModel) -> String {
           </div>
         </div>
         "#,
-        write_mode = escape_html(&model.status.write_mode),
         instance = escape_html(&model.status.instance_name),
         environment = escape_html(&model.status.environment),
         bind = escape_html(&model.status.bind_addr),
@@ -3223,7 +3224,7 @@ fn render_translation(model: &AdminUiModel) -> String {
           </article>
           <div class="grid two">
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -3282,7 +3283,6 @@ fn render_translation(model: &AdminUiModel) -> String {
             "Review the mesh Doctor API before live fanout."
         },
         channel_count = model.channels.len(),
-        write_mode = escape_html(&model.status.write_mode),
         mesh_builder = render_translation_mesh_builder(model),
         provider_test = render_translation_provider_test_form(),
         group_form = render_translation_group_form(model),
@@ -3311,13 +3311,12 @@ fn render_events(model: &AdminUiModel) -> String {
               <div><dt>Scheduled posts</dt><dd>{scheduled_count}</dd></div>
               <div><dt>Event reminders</dt><dd>{reminder_count}</dd></div>
               <div><dt>Text channels</dt><dd>{channel_count}</dd></div>
-              <div><dt>Write mode</dt><dd>{write_mode}</dd></div>
               <div><dt>Permission readiness</dt><dd class="{doctor_class}">{doctor}</dd></div>
             </dl>
           </article>
           <div class="grid two">
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -3384,7 +3383,6 @@ fn render_events(model: &AdminUiModel) -> String {
         scheduled_count = model.scheduled_announcements.len(),
         reminder_count = model.event_reminders.len(),
         channel_count = text_channel_count(model),
-        write_mode = escape_html(&model.status.write_mode),
         doctor_class = readiness_class(model.doctor.overall),
         doctor = readiness_text(model.doctor.overall),
         source_form = render_event_source_form(model),
@@ -3416,12 +3414,11 @@ fn render_onboarding(model: &AdminUiModel) -> String {
               <div><dt>Synced roles</dt><dd>{role_count}</dd></div>
               <div><dt>Text channels</dt><dd>{channel_count}</dd></div>
               <div><dt>Members intent</dt><dd>{member_intent}</dd></div>
-              <div><dt>Write mode</dt><dd>{write_mode}</dd></div>
             </dl>
           </article>
           <div class="grid two">
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -3435,7 +3432,7 @@ fn render_onboarding(model: &AdminUiModel) -> String {
             </article>
             <article class="panel">
               <div class="panel-head"><h2>Message Identity</h2><span>Webhook aliases</span></div>
-              <p class="empty">Aliases are stored with each rule and sent as webhook username overrides when the live executor is armed.</p>
+              <p class="empty">Each rule can set the webhook name used for live messages.</p>
             </article>
           </div>
           <div class="grid two">
@@ -3516,7 +3513,6 @@ fn render_onboarding(model: &AdminUiModel) -> String {
         } else {
             "not requested"
         },
-        write_mode = escape_html(&model.status.write_mode),
         welcome_form = render_onboarding_rule_form(
             model,
             "create-welcome-rule",
@@ -5330,7 +5326,7 @@ fn render_backups(model: &AdminUiModel) -> String {
               <p class="empty">Backup creation is queued as a server job. Verification uses the configured PostgreSQL restore tooling against the selected backup file.</p>
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+              <div class="panel-head"><h2>Write Access</h2></div>
               <div class="form-grid">
                 <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
                 <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
@@ -5360,7 +5356,6 @@ fn render_backups(model: &AdminUiModel) -> String {
             .map(|item| escape_html(&item.verification_status))
             .unwrap_or_else(|| "not available".to_owned()),
         latest_action = latest_action,
-        write_mode = escape_html(&model.status.write_mode),
         table = render_backup_table(model),
     )
 }
@@ -5384,7 +5379,7 @@ fn render_module_status_panel(page: AdminPage, model: &AdminUiModel) -> String {
     format!(
         r#"
         <article class="panel">
-          <div class="panel-head"><h2>{title}</h2><span>{write_mode}</span></div>
+          <div class="panel-head"><h2>{title}</h2></div>
           <dl class="kv">
             {module_state}
             <div><dt>Permission readiness</dt><dd class="{doctor_class}">{doctor}</dd></div>
@@ -5394,7 +5389,6 @@ fn render_module_status_panel(page: AdminPage, model: &AdminUiModel) -> String {
         </article>
         "#,
         title = escape_html(page.title()),
-        write_mode = escape_html(&model.status.write_mode),
         module_state = module_state,
         doctor_class = readiness_class(model.doctor.overall),
         doctor = readiness_text(model.doctor.overall),
@@ -5403,20 +5397,17 @@ fn render_module_status_panel(page: AdminPage, model: &AdminUiModel) -> String {
     )
 }
 
-fn render_write_access_panel(model: &AdminUiModel) -> String {
-    format!(
-        r#"
+fn render_write_access_panel() -> &'static str {
+    r#"
         <article class="panel">
-          <div class="panel-head"><h2>Write Access</h2><span>{write_mode}</span></div>
+          <div class="panel-head"><h2>Write Access</h2></div>
           <div class="form-grid">
             <label><span>Admin secret</span><input id="tj-admin-secret" type="password" autocomplete="current-password"/></label>
             <button class="table-action" type="button" data-tj-action="remember-secret">Use</button>
           </div>
           <p class="empty" id="tj-api-result">Ready.</p>
         </article>
-        "#,
-        write_mode = escape_html(&model.status.write_mode),
-    )
+        "#
 }
 
 fn render_module_live_panel(
@@ -5487,7 +5478,7 @@ fn render_automod(model: &AdminUiModel) -> String {
               </form>
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Test Message</h2><span>test mode</span></div>
+              <div class="panel-head"><h2>Test Message</h2><span>No Discord post</span></div>
               <form class="stack" data-tj-action="test-automod" data-guild-id="{guild_id}">
                 <label><span>Channel</span><select name="channel_id">{channel_options}</select></label>
                 <div class="form-grid two">
@@ -5503,7 +5494,7 @@ fn render_automod(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Automod, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         live = render_module_live_panel(model, "Automod Rules", &[("Rules", "/api/automod/rules")]),
@@ -5545,7 +5536,7 @@ fn render_moderation(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Moderation, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         live = render_module_live_panel(
             model,
@@ -5602,7 +5593,7 @@ fn render_commands(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Commands, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         preview = render_module_discord_preview(
@@ -5671,7 +5662,7 @@ fn render_role_panels_page(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::RolePanels, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         role_options = role_options,
@@ -5797,7 +5788,7 @@ fn render_reaction_roles_page(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::ReactionRoles, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         role_options = role_options,
@@ -5955,7 +5946,7 @@ fn render_tickets(model: &AdminUiModel) -> String {
               </form>
             </article>
             <article class="panel">
-              <div class="panel-head"><h2>Open Ticket</h2><span>test mode preview</span></div>
+              <div class="panel-head"><h2>Open Ticket</h2><span>Preview only</span></div>
               <form class="stack" data-tj-action="open-ticket-category">
                 <label><span>Category id</span><input name="category_id" required placeholder="paste category uuid"/></label>
                 <label><span>Channel</span><select name="channel_id">{channel_options}</select></label>
@@ -5993,7 +5984,7 @@ fn render_tickets(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Tickets, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         staff_roles = staff_role_options,
@@ -6106,7 +6097,7 @@ fn render_polls(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Polls, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         channel_options2 =
@@ -6206,7 +6197,7 @@ fn render_levels(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Levels, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         level_announcement_options = level_announcement_options,
@@ -6329,7 +6320,7 @@ fn render_birthdays(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Birthdays, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         channel_options = channel_options,
         preview = render_module_discord_preview(
@@ -6392,7 +6383,7 @@ fn render_reputation(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Reputation, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         live = render_module_live_panel(
             model,
@@ -6457,7 +6448,7 @@ fn render_music(model: &AdminUiModel) -> String {
         </div>
         "#,
         status = render_module_status_panel(AdminPage::Music, model),
-        write = render_write_access_panel(model),
+        write = render_write_access_panel(),
         guild_id = escape_html(&model.guild_id),
         voice_options = voice_options,
         text_options = text_options,
@@ -7248,11 +7239,30 @@ fn status_class(ok: bool) -> &'static str {
     }
 }
 
+fn publishing_label(write_mode: &str) -> &'static str {
+    match write_mode {
+        "dry_run" | "test_mode" => "Test",
+        "live" => "Live Discord",
+        _ => "Unconfirmed",
+    }
+}
+
+#[test]
+fn publishing_labels_preserve_unknown_and_live_states() {
+    assert_eq!(publishing_label("test_mode"), "Test");
+    assert_eq!(publishing_label("dry_run"), "Test");
+    assert_eq!(publishing_label("live"), "Live Discord");
+    assert_eq!(publishing_label(""), "Unconfirmed");
+    assert_eq!(publishing_label("unavailable"), "Unconfirmed");
+    assert_eq!(record_status_label("dry_run"), "Dry run");
+    assert_eq!(record_status_label("dry_run_queued"), "Dry run queued");
+}
+
 fn write_mode_class(write_mode: &str) -> &'static str {
-    if write_mode == "live" {
-        "pill warn"
-    } else {
-        "pill ok"
+    match write_mode {
+        "dry_run" | "test_mode" => "publishing-state",
+        "live" => "publishing-state warn",
+        _ => "publishing-state blocked",
     }
 }
 
@@ -7326,8 +7336,8 @@ fn escape_html(value: &str) -> String {
 
 fn record_status_label(status: &str) -> String {
     match status {
-        "dry_run" => "Test mode".to_owned(),
-        "dry_run_queued" => "Test queued".to_owned(),
+        "dry_run" => "Dry run".to_owned(),
+        "dry_run_queued" => "Dry run queued".to_owned(),
         value => value
             .split('_')
             .filter(|part| !part.is_empty())
@@ -7366,10 +7376,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const normalized = String(status).toLowerCase().replaceAll("-", "_");
     if (normalized === "dry_run") {
-      return "Test mode";
+      return "Dry run";
     }
     if (normalized === "dry_run_queued") {
-      return "Test queued";
+      return "Dry run queued";
     }
     return normalized
       .split("_")
@@ -9513,7 +9523,8 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 "#;
 
-const ADMIN_CSS: &str = r#"
+const ADMIN_CSS: &str = concat!(
+    r#"
 :root {
   color-scheme: dark;
   --bg: #060911;
@@ -9682,18 +9693,6 @@ code {
   font-family: var(--font-display);
   font-size: clamp(30px, 7vw, 46px);
   line-height: 1;
-}
-
-.legal-panel h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: clamp(32px, 6vw, 54px);
-  line-height: 1;
-}
-
-.legal-updated {
-  margin: -6px 0 0;
-  color: var(--muted);
 }
 
 .legal-section {
@@ -13077,4 +13076,6 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
-"#;
+"#,
+    include_str!("console.css")
+);

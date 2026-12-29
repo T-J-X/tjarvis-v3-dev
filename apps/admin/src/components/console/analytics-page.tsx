@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskBanner } from "@/components/console/task-banner";
 import { useQuery } from "@tanstack/react-query";
 import { ActivityIcon, BlocksIcon, ListIcon, RefreshCwIcon } from "lucide-react";
 
@@ -20,15 +21,11 @@ export function AnalyticsPage({ overview }: { overview: AdminOverview }) {
 
   return (
     <div className={styles.workspace}>
-      <section className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Audit analytics</h2>
-          <p className="text-sm text-muted-foreground">Counts from the latest {activityLimit} audit entries for this server.</p>
-        </div>
+      <TaskBanner title="Activity by module" detail={<>Counts from the latest {activityLimit} audit entries for this server.</>}>
         <Button type="button" variant="outline" disabled={activity.isFetching} onClick={() => activity.refetch()}>
           <RefreshCwIcon /> {activity.isError ? "Retry" : "Refresh"}
         </Button>
-      </section>
+      </TaskBanner>
 
       <section aria-label="Activity totals" aria-busy={activity.isFetching} className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {stats.map((stat) => (

@@ -23,6 +23,10 @@ export type ReadinessState =
   | "watch"
   | "blocked";
 
+export function loadedCount(count: number, singular: string, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural} loaded.`;
+}
+
 export function StatusBadge({
   state,
   children,
@@ -73,7 +77,7 @@ export function statusLabel(state: ReadinessState) {
       return "Connected";
     case "test":
     case "test-mode":
-      return "Test mode";
+      return "Preview";
     case "needs-proof":
       return "Needs proof";
     case "warning":
@@ -89,7 +93,7 @@ export function statusLabel(state: ReadinessState) {
     case "session":
       return "Session req.";
     case "rust-data":
-      return "Rust Data";
+      return "Loaded";
   }
 }
 
@@ -99,7 +103,7 @@ export function recordStatusLabel(status: string | null | undefined) {
   }
   const normalized = status.toLowerCase().replaceAll("-", "_");
   if (normalized === "dry_run") {
-    return "Test mode";
+    return "Dry run";
   }
   if (normalized === "dry_run_queued") {
     return "Test queued";

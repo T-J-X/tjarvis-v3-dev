@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskBanner } from "@/components/console/task-banner";
 import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCwIcon, SearchIcon } from "lucide-react";
@@ -22,15 +23,11 @@ function GuildLogs({ guildId }: { guildId: string }) {
 
   return (
     <div className={styles.workspace}>
-      <section className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Activity logs</h2>
-          <p className="text-sm text-muted-foreground">The latest {activityLimit} audit entries for this server, newest first.</p>
-        </div>
+      <TaskBanner title="Recent activity" detail={<>The latest {activityLimit} audit entries for this server, newest first.</>}>
         <Button type="button" variant="outline" disabled={activity.isFetching} onClick={() => activity.refetch()}>
           <RefreshCwIcon /> {activity.isError ? "Retry" : "Refresh"}
         </Button>
-      </section>
+      </TaskBanner>
 
       <section aria-label="Audit entries" aria-busy={activity.isFetching} className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

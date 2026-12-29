@@ -87,9 +87,9 @@ export function AccessSettingsPage({
           queryClient.invalidateQueries({ queryKey: ["admin-rbac-policy", overview.guildId] }),
           queryClient.invalidateQueries({ queryKey: ["admin-overview", overview.guildId] }),
         ]);
-        ToastBridge.success("RBAC policy saved", { description: "Owner RBAC policy is persisted in Rust." });
+        ToastBridge.success("RBAC policy saved", { description: "Your access settings are saved on the server." });
       } else {
-        ToastBridge.error("RBAC save failed", { description: result.error ?? `Rust returned HTTP ${result.status}.` });
+        ToastBridge.error("RBAC save failed", { description: result.error ?? `The server returned HTTP ${result.status}.` });
       }
     },
   });
@@ -115,7 +115,7 @@ export function AccessSettingsPage({
   return (
     <div className={cn(panel.surface, styles.access)} data-testid="access-settings-page">
       <section className={panel.split} aria-labelledby="access-policy">
-        <div className={panel.paper}>
+        <div className={panel.paper} data-console-banner>
           <div className={panel.topLine}>
             <span className={panel.capsule}><ShieldCheckIcon aria-hidden="true" />Access policy</span>
             <StatusPill state={account ? "ready" : "needs-proof"}>
@@ -161,7 +161,7 @@ export function AccessSettingsPage({
           </div>
           <div>
             <dt>Data source</dt>
-            <dd>{overview.apiMode === "rust" ? "Rust API" : "Preview"}</dd>
+            <dd>{overview.apiMode === "rust" ? "Server" : "Preview"}</dd>
           </div>
         </dl>
       </section>
@@ -305,8 +305,8 @@ export function AccessSettingsPage({
                 {!session.authenticated
                   ? "Sign in with Discord before changing RBAC policy."
                   : saveResult?.ok
-                    ? "RBAC policy saved to Rust."
-                    : saveResult?.error ?? `Rust returned HTTP ${saveResult?.status}.`}
+                    ? "Access policy saved."
+                    : saveResult?.error ?? `The server returned HTTP ${saveResult?.status}.`}
               </AlertDescription>
             </Alert>
           )}

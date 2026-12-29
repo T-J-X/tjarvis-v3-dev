@@ -2,6 +2,9 @@
   /* Keep the original canvas and panel tokens. These two solid inks come
      from the strong TJ panel and the blue reflection in the login strip. */
   --console-navy: #0c1222;
+  --console-paper: linear-gradient(145deg, #fff, #edf1f7 68%, #dce2ec);
+  --console-title-size: clamp(31px, 2.65vw, 40px);
+  --console-title-spacing: .095em;
   --console-reflection: #2f4a6f;
   --console-line: #263147;
   --console-accent: #e6efff;
@@ -11,10 +14,11 @@
   --text-soft: #bfc9da;
   --text-dim: #a5b2c9;
   --divider: var(--console-line);
-  /* The login's self-hosted type for display, platform text for controls. */
-  --font-sans: system-ui, sans-serif;
+  /* Scope the approved Mesh type to the signed-in console. */
+  --studio-display: "Saira Condensed", var(--font-space-grotesk), system-ui, sans-serif;
+  --font-sans: "Titillium Web", system-ui, sans-serif;
   --font-inter: var(--font-sans);
-  --font-heading: var(--font-space-grotesk), system-ui, sans-serif;
+  --font-heading: "Titillium Web", var(--font-space-grotesk), system-ui, sans-serif;
   --action-fill: #edf0f5;
   --action-text: var(--console-navy);
   --action-hover: #ffffff;
@@ -32,8 +36,18 @@
 }
 
 .console :is(h2, h3, [data-slot="card-title"]) {
-  letter-spacing: -.02em;
+  letter-spacing: 0;
   text-wrap: pretty;
+}
+
+.console :is(:global(.planning-board), :global(.related-strip)) {
+  background: var(--console-panel);
+  border-color: var(--console-line);
+  border-radius: 12px;
+}
+.console :global(.related-strip) h2 {
+  font: 700 clamp(24px, 2vw, 30px)/1.18 var(--font-heading);
+  margin: 0 0 8px;
 }
 
 .console [data-slot="progress-indicator"] {
@@ -154,6 +168,10 @@
 }
 
 @media (max-width: 900px) {
+  .console {
+    --console-title-size: clamp(23px, 6.6vw, 32px);
+    --console-title-spacing: .08em;
+  }
   .shell { grid-template-columns: minmax(0, 1fr); background: none; }
   /* Let the dock float over scrolling content without leaving a line of
      half-visible words under its lower edge or blocking pointer input. */

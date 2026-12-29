@@ -25,7 +25,7 @@ export function useApiHealth() {
 export function usePublishingStatus() {
   const { status, mode, updatingMode } = useApiHealth();
   if (updatingMode) {
-    return { label: "Updating…", state: "watch", detail: "Waiting for Rust to confirm the publishing mode." } as const;
+    return { label: "Updating…", state: "watch", detail: "Waiting for the server to confirm the publishing mode." } as const;
   }
   if (status !== "healthy" || !mode) {
     return { label: "Unconfirmed", state: "blocked", detail: "The current publishing mode could not be verified." } as const;
@@ -33,13 +33,13 @@ export function usePublishingStatus() {
   if (mode.writeMode === "live") {
     return mode.liveReady
       ? { label: "Live Discord", state: "live", detail: "Live publishing is enabled. Module permissions and delivery checks still apply." } as const
-      : { label: "Live blocked", state: "blocked", detail: "Live mode is selected, but Rust reports that it is not ready." } as const;
+      : { label: "Live blocked", state: "blocked", detail: "Live mode is selected, but the server is not ready to publish." } as const;
   }
   return {
-    label: "Test mode",
+    label: "Test",
     state: "test-mode",
     detail: mode.defaultWriteMode === "dry_run"
-      ? "The server is restricted to test mode. Live Discord publishing is disabled."
-      : "Discord publishing is in test mode for this server.",
+      ? "Live posting is disabled for this server."
+      : "Previews are enabled. Nothing is sent to Discord.",
   } as const;
 }
