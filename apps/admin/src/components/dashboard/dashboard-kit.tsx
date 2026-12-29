@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import type * as React from "react";
-import type { LucideIcon } from "lucide-react";
+import { ArrowDownIcon, ChevronRightIcon, type LucideIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { StatusIcon, StatusPill, statusClass, statusLabel, type ReadinessState } from "@/components/shared/status";
 import { cn } from "@/lib/utils";
 
+import glass from "@/components/shell/navigation-glass.module.css";
 import styles from "./dashboard-kit.module.css";
 
 export type MetricTileItem = {
@@ -54,51 +54,52 @@ export type MeshRoute = {
 export function OverviewHero({
   title,
   summary,
-  modeLabel,
-  modeState,
   score,
   metrics,
-  primaryAction,
-  secondaryActions = [],
 }: {
   title: string;
   summary: string;
-  modeLabel: string;
-  modeState: ReadinessState;
   score: number | null;
   metrics: MetricTileItem[];
-  primaryAction: { label: string; href: string };
-  secondaryActions?: Array<{ label: string; href: string }>;
 }) {
   return (
-    <section className={styles.heroCard}>
-      <div className={styles.heroCopy}>
-        <StatusPill state={modeState}>{modeLabel}</StatusPill>
-        <h2>{title}</h2>
-        <p>{summary}</p>
+    <section className={styles.heroCard} aria-labelledby="readiness-heading">
+      <div className={styles.heroTop}>
+        <div className={styles.headingRow}>
+          <span>Launch Readiness</span>
+          <div className={styles.progress} role="progressbar" aria-label="Launch checks passed"
+            aria-valuenow={score ?? undefined} aria-valuetext={score === null ? "Unavailable" : undefined}>
+            <span>{score === null ? "Unavailable" : `${score}% passed`}</span>
+            {score !== null && <span className={styles.track} aria-hidden="true">
+              <span style={{ width: `${score}%` }} />
+            </span>}
+          </div>
+        </div>
+        <div className={styles.heroCopy}>
+          <h2 id="readiness-heading">{title}</h2>
+          <p>{summary}</p>
+        </div>
         <div className={styles.heroActions}>
-          <Button asChild size="lg">
-            <Link href={primaryAction.href}>{primaryAction.label}</Link>
+          <Button asChild>
+            <a href="#launch-checks">Review checks <ArrowDownIcon aria-hidden="true" /></a>
           </Button>
-          {secondaryActions.map((action) => (
-            <Button asChild variant="outline" size="lg" key={action.href}>
-              <Link href={action.href}>{action.label}</Link>
-            </Button>
-          ))}
+          <Button asChild variant="outline">
+            <Link href="/admin/doctor">Run Doctor</Link>
+          </Button>
         </div>
       </div>
-      <aside className={styles.heroSummary} aria-label="TJARVIS readiness">
-        <div className={styles.heroStatus}>
-          <span>Launch checks passed</span>
-          <strong>{score === null ? "—" : `${score}%`}</strong>
-          <Progress value={score} aria-label="Launch checks passed" />
-          <small>{score === null ? "Launch checks are unavailable." : "Counts show passed checks out of those reported by Rust."}</small>
-        </div>
-        <div className={styles.metricGrid}>
-          {metrics.map((metric) => (
-            <MetricTile {...metric} key={metric.label} />
-          ))}
-        </div>
+      <div className={glass.seam} aria-hidden="true" />
+      <aside className={styles.metricGrid} aria-label="TJARVIS readiness">
+        {metrics.map((metric) => (
+          <div className={styles.measure} key={metric.label}>
+            <small>{metric.label}</small>
+            <b>{metric.value}</b>
+            <span>
+              <StatusIcon state={metric.state ?? "planning"} />
+              <span className="sr-only">{metric.value === "—" ? "Unavailable" : statusLabel(metric.state ?? "planning")}</span>
+            </span>
+          </div>
+        ))}
       </aside>
     </section>
   );
@@ -128,8 +129,8 @@ export function RightStatusRail({
   return (
     <aside className={styles.rightRail}>
       <div className={styles.railHead}>
-        <h3>{title}</h3>
-        <StatusPill state={state}>{statusLabel(state)}</StatusPill>
+        <h2>{title}</h2>
+        <StatusPill state={state}>{state === "blocked" ? "Blocked" : statusLabel(state)}</StatusPill>
       </div>
       <div className={styles.railList}>
         {items.map((item) => (
@@ -195,11 +196,14 @@ export function WorkflowCard({
       <span className={cn(styles.workflowIcon, statusClass(state))}>
         <Icon />
       </span>
-      <span>
+      <div>
         <strong>{title}</strong>
         <p>{description}</p>
+      </div>
+      <span className={styles.workflowAction}>
+        <span className="sr-only">{actionLabel} · {state === "planning" ? "No check" : statusLabel(state)}</span>
+        <ChevronRightIcon aria-hidden="true" />
       </span>
-      <StatusPill state={state}>{actionLabel}</StatusPill>
     </Link>
   );
 }
@@ -256,7 +260,7 @@ function ProofChecklistItem({ item }: { item: ProofItem }) {
         <strong>{item.label}</strong>
         <p>{item.detail}</p>
       </span>
-      <StatusPill state={item.state}>{statusLabel(item.state)}</StatusPill>
+      <StatusPill state={item.state}>{item.state === "blocked" ? "Blocked" : statusLabel(item.state)}</StatusPill>
     </>
   );
 

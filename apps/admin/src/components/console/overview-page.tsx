@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ActivityIcon, ArrowRightIcon, DatabaseIcon, type LucideIcon } from "lucide-react";
+import { ActivityIcon, ArrowRightIcon, DatabaseIcon, UserPlusIcon, type LucideIcon } from "lucide-react";
 
 import type { ActivityEvent, AdminOverview } from "@/lib/admin-types";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { moduleHubIds, studioHubIds, studioIcons, type MissionStudio, type ModuleItem } from "@/components/data/modules-data";
 import { findModule, findStudioById, findStudioForRoute, normalizeRoute, studioWorkspaceHref } from "@/components/data/route-helpers";
-import { launchProgress, overviewMetrics } from "./overview-readiness";
+import { launchProgress, launchSummary, overviewMetrics, overviewNote, routeCheck, safetyHref } from "./overview-readiness";
 import { FlowTabsShowcase } from "@/components/console/flow-panel";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { StatusIcon, StatusPill, statusClass, statusLabel, toReadiness } from "@/components/shared/status";
@@ -20,39 +20,24 @@ import { useApiHealth, usePublishingStatus } from "@/components/shared/api-healt
 
 export function OverviewPage({ overview }: { overview: AdminOverview }) {
   const health = useApiHealth();
-  const publishing = usePublishingStatus();
   const heroMetrics = overviewMetrics(overview);
   const railItems = overviewRailItems(overview, health);
-  
-  const systemReady = health.status === "healthy" && heroMetrics.every((tile) => tile.state === "ready");
+
+  const { title, summary } = launchSummary(overview, health.status !== "healthy");
 
   return (
     <div className={styles.workspace}>
       <OverviewHero
-        title={systemReady ? "TJARVIS is ready." : "TJARVIS needs attention."}
-        summary={
-          systemReady
-            ? "All reported checks passed for this server."
-            : "Review outstanding checks before publishing."
-        }
-        modeLabel={publishing.label}
-        modeState={publishing.state}
+        title={title}
+        summary={summary}
         score={launchProgress(overview)}
         metrics={heroMetrics}
-        primaryAction={{ label: "Events Studio", href: "/admin/events/studio" }}
-        secondaryActions={[
-          { label: "Translation Mesh", href: "/admin/translation/studio" },
-          { label: "Run Doctor", href: "/admin/doctor" },
-        ]}
       />
 
       <section className={styles.commandGrid}>
         <section className={styles.workflowPanel}>
-          <div className="panel-heading">
-            <div>
-              <p className="context-label">Owner workflow</p>
-              <h2>Choose the next job. TJARVIS opens the right controls.</h2>
-            </div>
+          <div className={styles.quickHeading}>
+            <h2>Quick Access</h2>
             <ModuleDrawer overview={overview} trigger="button" />
           </div>
           <div className={styles.workflowGrid}>
@@ -70,10 +55,10 @@ export function OverviewPage({ overview }: { overview: AdminOverview }) {
           </div>
         </section>
         <RightStatusRail
-          title="Needs attention"
+          title={railItems.every((item) => item.state === "ready") ? "Server Status" : "Safety Alerts"}
           state={railItems.some((item) => item.state === "blocked") ? "blocked" : railItems.some((item) => item.state === "needs-proof") ? "needs-proof" : "ready"}
           items={railItems}
-          action={{ label: "Run Doctor", href: "/admin/doctor" }}
+          action={{ label: "Publishing settings", href: "/admin/publishing" }}
         />
       </section>
 
@@ -96,15 +81,19 @@ function overviewRailItems(overview: AdminOverview, health: import("@/components
     .slice(0, 3)
     .map((item) => ({
       label: item.label,
-      detail: item.detail,
+      detail: overviewNote(item.detail),
       state: (item.state === "blocked" ? "blocked" : "needs-proof") as import("@/components/shared/status").ReadinessState,
-      href: "/admin/doctor",
+      href: safetyHref(item.label),
     }));
 
+  if (health.status === "healthy" && !overview.safetySignals.length) {
+    return [{ label: "Safety checks", detail: "No results reported for this server.", state: "needs-proof" }];
+  }
+  if (health.status === "healthy" && proofItems.length) return proofItems;
   return [
     {
       label: "Rust API",
-      detail: health.status === "healthy" ? "The admin console is reading live Rust data." : "Rust could not confirm the current server state.",
+      detail: health.status === "healthy" ? "Connected to this server." : "Showing the last available data.",
       state: health.status === "healthy" ? "ready" : "needs-proof",
     },
     ...proofItems,
@@ -112,7 +101,10 @@ function overviewRailItems(overview: AdminOverview, health: import("@/components
 }
 
 function ownerWorkflowCards(overview: AdminOverview) {
-  const workflowState = (id: string) => toReadiness(overview.workflows.find((item) => item.id === id)?.state ?? "warn");
+  const workflowState = (href: string) => {
+    const check = routeCheck(overview, href);
+    return check ? toReadiness(check.state) : "planning";
+  };
   const events = findStudioById("events");
   const translation = findStudioById("translation");
   const welcome = findStudioById("welcome");
@@ -122,61 +114,61 @@ function ownerWorkflowCards(overview: AdminOverview) {
   return [
     guide
       ? {
-          title: "Launch",
-          description: "Run setup, sync Discord context, and clear Doctor checks.",
+          title: "Launch Guide",
+          description: "Review setup and permissions",
           href: guide.href,
           icon: guide.icon,
-          state: launchProgress(overview) === 100 ? "ready" : "watch",
+          state: launchProgress(overview) === 100 ? "ready" : overview.launchGates.length ? "watch" : "planning",
           actionLabel: "Open",
         }
       : null,
     events
       ? {
           title: "Events Studio",
-          description: events.primaryFact,
+          description: "Schedule events and reminders",
           href: studioWorkspaceHref(events),
           icon: studioIcons[events.theme],
-          state: workflowState("events"),
+          state: workflowState(events.href),
           actionLabel: "Build",
         }
       : null,
     translation
       ? {
           title: "Translation Mesh",
-          description: translation.primaryFact,
+          description: "Connect language channels",
           href: studioWorkspaceHref(translation),
           icon: studioIcons[translation.theme],
-          state: workflowState("translate"),
+          state: workflowState(translation.href),
           actionLabel: "Map",
         }
       : null,
     welcome
       ? {
           title: "Welcome Studio",
-          description: welcome.primaryFact,
+          description: "Set up greetings and roles",
           href: studioWorkspaceHref(welcome),
-          icon: studioIcons[welcome.theme],
-          state: workflowState("welcome"),
+          icon: UserPlusIcon,
+          state: workflowState(welcome.href),
           actionLabel: "Preview",
         }
       : null,
     tickets
       ? {
           title: "Tickets Studio",
-          description: tickets.primaryFact,
+          description: "Manage support requests",
           href: studioWorkspaceHref(tickets),
           icon: studioIcons[tickets.theme],
-          state: workflowState("tickets"),
+          state: workflowState(tickets.href),
           actionLabel: "Design",
         }
       : null,
     settings
       ? {
           title: "Settings",
-          description: "Owner access, publishing mode, privacy, and operating controls.",
+          description: "Manage access and roles",
           href: settings.href,
           icon: settings.icon,
-          state: toReadiness(overview.launchGates.find((gate) => gate.id === "access")?.state ?? "warn"),
+          state: workflowState(settings.href),
           actionLabel: "Review",
         }
       : null,
@@ -289,11 +281,11 @@ export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
   const publishing = usePublishingStatus();
   const proofQueue = overview.launchGates.map((gate) => ({ ...gate, state: toReadiness(gate.state) }));
   return (
-    <section className={cn(styles.panel, styles.proofQueuePanel)}>
+    <section id="launch-checks" tabIndex={-1} className={cn(styles.panel, styles.proofQueuePanel)}>
       <div className="panel-heading">
         <div>
           <p className="context-label">Proof Queue</p>
-          <h2>Launch checks for this server</h2>
+          <h2>Launch Checks</h2>
         </div>
         <StatusPill state={publishing.state}>
           {publishing.label}
@@ -307,7 +299,7 @@ export function ProofQueuePanel({ overview }: { overview: AdminOverview }) {
               <b>{String(index + 1).padStart(2, "0")}</b>
               <span>
                 <strong>{item.label}</strong>
-                <small>{item.detail}</small>
+                <small>{overviewNote(item.detail)}</small>
               </span>
               <StatusIcon state={item.state} />
             </Link>
@@ -333,7 +325,7 @@ export function SystemRail({ overview }: { overview: AdminOverview }) {
             <StatusIcon state={toReadiness(signal.state)} />
             <span>
               <strong>{signal.label}</strong>
-              <small>{signal.detail}</small>
+              <small>{overviewNote(signal.detail)}</small>
             </span>
           </div>
         ))}
@@ -357,8 +349,7 @@ export function ActivityFeed({ activity }: { activity: ActivityEvent[] }) {
     <section className={styles.activityFeed}>
       <div className="panel-heading">
         <div>
-          <p className="context-label">Activity</p>
-          <h2>Recent proof and warnings</h2>
+          <h2>Recent Activity</h2>
         </div>
         <ActivityIcon />
       </div>

@@ -1,30 +1,60 @@
 import Link from "next/link";
-import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
+import { useEffect, useRef } from "react";
 import {
-  ActivityIcon,
-  CalendarDaysIcon,
-  HomeIcon,
-  LanguagesIcon,
-  ListChecksIcon,
-  LogsIcon,
-  MonitorCheckIcon,
-  SettingsIcon,
-  ShieldCheckIcon,
-  TicketIcon,
-  UserRoundCogIcon,
-  UsersRoundIcon,
-  type LucideIcon,
+  ActivityIcon, CalendarDaysIcon, ClipboardCheckIcon, DatabaseIcon, HomeIcon,
+  LanguagesIcon, LayoutGridIcon, LogsIcon, MonitorCheckIcon, RadioTowerIcon,
+  SettingsIcon, ShieldCheckIcon, TicketIcon, UserRoundCogIcon, UsersRoundIcon,
+  UserPlusIcon, type LucideIcon,
 } from "lucide-react";
 
 import type { AdminOverview } from "@/lib/admin-types";
 import type { AdminSession } from "@/lib/admin-auth";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { StatusIcon } from "@/components/shared/status";
+import { baseRouteForStudio, routeFromPath } from "@/components/data/route-helpers";
 import { DiscordSessionCard } from "@/components/shell/discord-session";
-import { sessionIdentity } from "@/components/shell/session-identity";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { cn } from "@/lib/utils";
+import glass from "./navigation-glass.module.css";
 import styles from "./desktop-sidebar.module.css";
+
+type SidebarItem = { label: string; href: string; icon: LucideIcon };
+const sections: { label: string; items: SidebarItem[] }[] = [
+  {
+    label: "Workspace",
+    items: [
+      { label: "Overview", href: "/admin", icon: HomeIcon },
+      { label: "Launch Guide", href: "/admin/guide", icon: ShieldCheckIcon },
+      { label: "Modules", href: "/admin/modules", icon: LayoutGridIcon },
+    ],
+  },
+  {
+    label: "Studios",
+    items: [
+      { label: "Events Studio", href: "/admin/events/studio", icon: CalendarDaysIcon },
+      { label: "Translation Mesh", href: "/admin/translation/studio", icon: LanguagesIcon },
+      { label: "Welcome Studio", href: "/admin/onboarding/studio", icon: UserPlusIcon },
+      { label: "Tickets Studio", href: "/admin/tickets/studio", icon: TicketIcon },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { label: "Publishing Bank", href: "/admin/publishing", icon: RadioTowerIcon },
+      { label: "Run Doctor", href: "/admin/doctor", icon: MonitorCheckIcon },
+      { label: "Proof Queue", href: "/admin/proof-queue", icon: ClipboardCheckIcon },
+      { label: "Logs", href: "/admin/logs", icon: LogsIcon },
+      { label: "Analytics", href: "/admin/analytics", icon: ActivityIcon },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      { label: "Servers", href: "/admin/guilds", icon: UsersRoundIcon },
+      { label: "Discord Sync", href: "/admin/channels", icon: DatabaseIcon },
+      { label: "Members", href: "/admin/role-panels", icon: UserRoundCogIcon },
+      { label: "Settings", href: "/admin/settings", icon: SettingsIcon },
+    ],
+  },
+];
 
 export function DesktopSidebar({
   overview,
@@ -39,118 +69,52 @@ export function DesktopSidebar({
   returnTo: string;
   isSessionFetching: boolean;
 }) {
-  const { status } = useApiHealth();
-  const publishing = usePublishingStatus();
-  const account = sessionIdentity(session);
+  const navigation = useRef<HTMLElement>(null);
+  const base = baseRouteForStudio(activeRoute);
+  const current = base === "user-settings" || sections.some(({ items }) =>
+    items.some(({ href }) => baseRouteForStudio(routeFromPath(href)) === base)
+  ) ? base : "modules";
+  // Scroll only the sidebar. Navigating to a studio must not move the main page.
+  useEffect(() => {
+    const nav = navigation.current;
+    const active = nav?.querySelector("[aria-current]");
+    if (!nav || !active) return;
+    const bounds = nav.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.top < bounds.top) nav.scrollTop += item.top - bounds.top - 8;
+    if (item.bottom > bounds.bottom) nav.scrollTop += item.bottom - bounds.bottom + 8;
+  }, [current]);
+
   return (
-    <aside className={styles.sidebar}>
+    <aside className={cn(styles.sidebar, glass.pane, glass.edge)}>
       <Link href="/admin" className={styles.brand} aria-label="TJARVIS admin home">
-        <Avatar size="lg" className={styles.brandAvatar}>
-          <AvatarFallback>TJ</AvatarFallback>
-        </Avatar>
-        <span>
-          <strong>TJARVIS V3</strong>
-          <small>{overview.guildName}</small>
+        <span className={styles.mark} aria-hidden="true">TJ</span>
+        <span className={styles.identity}>
+          <strong>TJARVIS <span>V3</span></strong>
+          <small dir="auto" title={overview.guildName}>{overview.guildName}</small>
         </span>
       </Link>
+      <ModuleDrawer overview={overview} trigger="search" />
 
-      <ModuleDrawer enableShortcut overview={overview} trigger="search" />
-
-      <nav className={styles.nav} aria-label="Primary admin navigation">
-        <SidebarLink
-          item={{ label: "Overview", hint: "Status", href: "/admin", icon: HomeIcon, routes: ["overview"] }}
-          activeRoute={activeRoute}
-        />
-        {sidebarSections.map((section) => (
-          <div className={styles.navSection} key={section.label}>
+      <nav ref={navigation} className={styles.nav} aria-label="Primary admin navigation">
+        {sections.map((section) => (
+          <div className={styles.group} key={section.label}>
             <span>{section.label}</span>
-            {section.items.map((item) => (
-              <SidebarLink item={item} activeRoute={activeRoute} key={item.href} />
-            ))}
+            {section.items.map(({ href, label, icon: Icon }) => {
+              const target = routeFromPath(href);
+              const selected = current === baseRouteForStudio(target);
+              return (
+                <Link key={href} href={href} className={styles.item}
+                  aria-current={selected ? (activeRoute === target ? "page" : "location") : undefined}>
+                  <Icon aria-hidden="true" />
+                  {label}
+                </Link>
+              );
+            })}
           </div>
         ))}
       </nav>
-
-      <div className={styles.statusCard}>
-        <StatusIcon state={status === "healthy" ? "ready" : "warning"} />
-        <div>
-          <strong>{status === "healthy" ? "Rust API connected" : "Cached data"}</strong>
-          <small title={publishing.detail}>{publishing.label}</small>
-        </div>
-      </div>
-
-      <DiscordSessionCard
-        overview={overview}
-        session={session}
-        returnTo={returnTo}
-        isFetching={isSessionFetching}
-      />
-
-      {account && (
-        <Link href="/admin/user-settings" className={styles.account} aria-label="Open user settings">
-          <Avatar className={styles.brandAvatar} aria-hidden>
-            <AvatarFallback>{account.initials}</AvatarFallback>
-          </Avatar>
-          <div>
-            <strong>{account.role}</strong>
-            <small>User settings</small>
-          </div>
-        </Link>
-      )}
+      <DiscordSessionCard overview={overview} session={session} returnTo={returnTo} isFetching={isSessionFetching} />
     </aside>
-  );
-}
-
-type SidebarItem = {
-  label: string;
-  hint: string;
-  href: string;
-  icon: LucideIcon;
-  routes: string[];
-};
-
-const sidebarSections: Array<{ label: string; items: SidebarItem[] }> = [
-  {
-    label: "WORKFLOW",
-    items: [
-      { label: "Launch Guide", hint: "Setup", href: "/admin/guide", icon: ShieldCheckIcon, routes: ["guide"] },
-      { label: "Modules", hint: "Choose flow", href: "/admin/modules", icon: ListChecksIcon, routes: ["modules"] },
-      { label: "Events Studio", hint: "Schedule", href: "/admin/events/studio", icon: CalendarDaysIcon, routes: ["events", "events/studio"] },
-      { label: "Translation Mesh", hint: "Routes", href: "/admin/translation/studio", icon: LanguagesIcon, routes: ["translation", "translation/studio"] },
-      { label: "Welcome Studio", hint: "Arrival", href: "/admin/onboarding/studio", icon: UserRoundCogIcon, routes: ["onboarding", "onboarding/studio"] },
-      { label: "Tickets Studio", hint: "Support", href: "/admin/tickets/studio", icon: TicketIcon, routes: ["tickets", "tickets/studio"] },
-    ],
-  },
-  {
-    label: "OPERATE",
-    items: [
-      { label: "Publish Bank", hint: "Live state", href: "/admin/publishing", icon: ShieldCheckIcon, routes: ["publishing"] },
-      { label: "Run Doctor", hint: "Checks", href: "/admin/doctor", icon: MonitorCheckIcon, routes: ["doctor"] },
-      { label: "Proof Queue", hint: "Receipts", href: "/admin/proof-queue", icon: ListChecksIcon, routes: ["proof-queue"] },
-      { label: "Logs", hint: "Activity", href: "/admin/logs", icon: LogsIcon, routes: ["logs"] },
-      { label: "Analytics", hint: "Metrics", href: "/admin/analytics", icon: ActivityIcon, routes: ["analytics"] },
-    ],
-  },
-  {
-    label: "ADMIN",
-    items: [
-      { label: "Servers", hint: "Guilds", href: "/admin/guilds", icon: UsersRoundIcon, routes: ["guilds"] },
-      { label: "Members", hint: "Roles", href: "/admin/role-panels", icon: UserRoundCogIcon, routes: ["roles", "role-panels"] },
-      { label: "Settings", hint: "Owner", href: "/admin/settings", icon: SettingsIcon, routes: ["settings", "user-settings"] },
-    ],
-  },
-];
-
-function SidebarLink({ item, activeRoute }: { item: SidebarItem; activeRoute: string }) {
-  const Icon = item.icon;
-  const active = item.routes.some((route) => activeRoute === route || activeRoute.startsWith(`${route}/`));
-  return (
-    <Link href={item.href} className={cn(styles.navItem, active && styles.active)}>
-      <Icon />
-      <span>
-        <strong>{item.label}</strong>
-        <small>{item.hint}</small>
-      </span>
-    </Link>
   );
 }

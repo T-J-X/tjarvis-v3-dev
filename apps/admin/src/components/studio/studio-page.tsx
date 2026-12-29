@@ -12,7 +12,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { routeCheck } from "@/components/console/overview-readiness";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { studioIcons, type MissionStudio } from "@/components/data/modules-data";
-import { studioWorkspaceHref } from "@/components/data/route-helpers";
+import { studioWorkspaceHref, studioWorkspaceTitle } from "@/components/data/route-helpers";
 import { StatusPill, statusClass, toReadiness } from "@/components/shared/status";
 import { StudioServerPanel } from "@/components/studio/studio-endpoints";
 import { renderStudioPreview, renderStudioProof, renderStudioWorkbench } from "@/components/studio/studio-workbenches";
@@ -54,7 +54,7 @@ export function StudioPage({
               <Icon />
             </span>
             <div>
-              <CardTitle>{studio.title} Studio</CardTitle>
+              <CardTitle>{studioWorkspaceTitle(studio)}</CardTitle>
               <CardDescription>{studio.summary}</CardDescription>
             </div>
             <CardAction>

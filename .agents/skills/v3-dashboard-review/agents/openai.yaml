@@ -1,0 +1,4 @@
+interface:
+  display_name: "TJARVIS V3 Dashboard Review"
+  short_description: "Check V3 dashboard changes in synthetic browser sessions"
+  default_prompt: "Use $v3-dashboard-review to check the V3 console in isolation and prepare a source-only owner review."

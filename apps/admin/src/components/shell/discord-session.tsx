@@ -1,4 +1,5 @@
-import { LockKeyholeIcon, ShieldCheckIcon } from "lucide-react";
+import Link from "next/link";
+import { LockKeyholeIcon, LogInIcon, LogOutIcon, ShieldCheckIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { adminLoginPageHref, discordLogoutHref, type AdminSession } from "@/lib/admin-auth";
@@ -30,23 +31,26 @@ export function DiscordSessionCard({
   const isConnected = Boolean(account);
 
   return (
-    <div className={cn(styles.card, isConnected && styles.connected)}>
-      <span className={styles.icon}>
-        {isConnected ? <ShieldCheckIcon /> : <LockKeyholeIcon />}
-      </span>
-      <div className={styles.copy}>
-        <strong>{account?.label ?? "Sign in"}</strong>
-        <small dir="auto">{isFetching ? "Checking session" : account?.name ?? "Session required"}</small>
-      </div>
-      <Button asChild size="sm" variant={isConnected ? "outline" : "default"}>
-        <a
-          href={isConnected ? logoutHref : href}
-          aria-label={sessionAction(account?.developer)}
-          data-testid={isConnected ? "discord-session-logout-card" : "discord-session-login-card"}
-        >
-          {isConnected ? "Log out" : "Sign in"}
-        </a>
-      </Button>
+    <div className={styles.card}>
+      {account ? (
+        <Link href="/admin/user-settings" className={styles.identity} aria-label="Open user settings"
+          aria-current={returnTo === "/admin/user-settings" ? "page" : undefined}>
+          <span className={styles.avatar} aria-hidden="true">{account.initials}</span>
+          <span className={styles.copy}>
+            <strong dir="auto">{account.name}</strong>
+            <small>{isFetching ? "Checking session" : account.role + (account.developer ? " · Developer" : " · Discord")}</small>
+          </span>
+        </Link>
+      ) : <span>Session required</span>}
+      <a
+        className={styles.action}
+        href={isConnected ? logoutHref : href}
+        aria-label={sessionAction(account?.developer)}
+        title={sessionAction(account?.developer)}
+        data-testid={isConnected ? "discord-session-logout-card" : "discord-session-login-card"}
+      >
+        {isConnected ? <LogOutIcon aria-hidden="true" /> : <LogInIcon aria-hidden="true" />}
+      </a>
     </div>
   );
 }

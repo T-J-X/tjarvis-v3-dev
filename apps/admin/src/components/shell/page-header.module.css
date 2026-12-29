@@ -1,75 +1,73 @@
 .header {
   display: flex;
-  max-width: 1680px;
+  max-width: 1500px;
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
-  margin: 0 auto 14px;
+  margin: 0 auto 22px;
 }
-
-.titleBlock {
-  min-width: 0;
-}
-
+.titleBlock { min-width: 0; }
 .titleBlock h1 {
-  margin: 2px 0 4px;
+  margin: 0;
   color: var(--text-strong);
-  font-size: var(--type-hero-md);
-  font-weight: var(--weight-heavy);
-  letter-spacing: 0;
-  line-height: var(--leading-hero-md);
+  font: 700 clamp(29px, 2.45vw, 38px)/1.15 var(--font-heading);
+  letter-spacing: -.035em;
   overflow-wrap: anywhere;
 }
-
-.titleBlock p:not(.context-label) {
-  max-width: 760px;
-  margin: 0;
+.titleBlock p {
+  max-width: 66ch;
+  margin: 6px 0 0;
   color: var(--text-soft);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.5;
 }
-
 .actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 14px;
+  flex-shrink: 0;
+  min-height: 42px;
+  position: relative;
 }
-
+.connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-body);
+  font-size: 13px;
+}
+.connection svg { width: 16px; height: 16px; }
+.actions [data-slot="badge"] {
+  border: 0;
+  border-radius: 0;
+  border-left: 1px solid #ffffff36;
+  padding: 0 2px 0 14px;
+  background: none;
+  color: #f3f3f5;
+  font-size: 13px;
+  font-weight: 600;
+}
+.actions [data-slot="dropdown-menu-trigger"] {
+  border-color: var(--console-line);
+  background: var(--console-panel);
+  border-radius: 10px;
+  box-shadow: none;
+}
 .syncState {
-  color: var(--cyan);
-  font-size: 12px;
-  font-weight: var(--weight-bold);
+  position: absolute;
+  right: 0;
+  top: 100%;
+  color: var(--console-accent);
+  font-size: 11px;
 }
-
+@media (max-width: 1100px) {
+  .actions { gap: 10px; }
+  .connection { font-size: 12px; }
+}
 @media (max-width: 900px) {
-  .header {
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .titleBlock h1 {
-    font-size: 30px;
-  }
-
-  .titleBlock p:not(.context-label) {
-    font-size: 14px;
-  }
-
-  .actions {
-    justify-content: flex-start;
-  }
-
-  /* The mobile app bar owns the account menu through 900px. */
-  .actions [data-slot="dropdown-menu-trigger"] {
-    display: none;
-  }
-}
-
-@media (max-width: 420px) {
-  .titleBlock h1 {
-    font-size: 26px;
-    line-height: 1.06;
-  }
+  .header { margin-bottom: 16px; }
+  .titleBlock h1 { font-size: clamp(26px, 6.7vw, 32px); }
+  /* The sticky app bar owns the mode and account at compact widths. */
+  .actions { display: none; }
 }

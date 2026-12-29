@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { motion } from "framer-motion";
+import { motion, MotionConfig } from "framer-motion";
 import { useIsMutating, useQuery } from "@tanstack/react-query";
 
 import { adminWriteModeQuery, getAdminOverview, getAdminSession } from "@/lib/admin-api";
@@ -157,52 +157,55 @@ export function ControlMapShell({
       mode,
       updatingMode,
     }}>
-    <div className="min-h-dvh bg-background text-foreground">
-      <MobileAppBar overview={data} session={adminSession} returnTo={returnTo} isSessionFetching={sessionFetching} />
-      <div className={styles.shell}>
-        <DesktopSidebar
-          overview={data}
-          activeRoute={routeKey}
-          session={adminSession}
-          returnTo={returnTo}
-          isSessionFetching={sessionFetching}
-        />
-        <main className={styles.main}>
-          <PageHeader
-            session={adminSession}
-            title={pageTitle}
-            description={pageDescription}
-            isFetching={isFetching || modeQuery.isFetching}
-          />
-          {isError || (requiresMode && !mode) ? (
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm" role="alert">
-              <p>{isError
-                ? "The server overview could not be refreshed. Cached data is read-only."
-                : modeQuery.isFetching
-                  ? "Checking publishing mode…"
-                  : modeQuery.data?.error ?? "Publishing mode is unavailable. Changes are disabled."}</p>
-              <button type="button" className="underline" disabled={isFetching || modeQuery.isFetching}
-                onClick={() => void Promise.all([refetch(), modeQuery.refetch()])}>
-                Retry
-              </button>
-            </div>
-          ) : null}
-          <motion.div
-            className={styles.content}
-            inert={actionsBlocked}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-          >
-            <PageRenderBoundary fallbackRoute="/admin" currentRoute={routeKey === "overview" ? "/admin" : `/admin/${routeKey}`}>
-              {renderPage(routeKey, data, adminSession, activeModule)}
-            </PageRenderBoundary>
-          </motion.div>
-          <Footer />
-        </main>
-      </div>
-      <MobileBottomNav activeRoute={routeKey} />
-    </div>
+      <MotionConfig reducedMotion="user">
+        <div className={styles.console}>
+          <a className={styles.skip} href="#console-main">Skip to main content</a>
+          <MobileAppBar overview={data} session={adminSession} returnTo={returnTo} isSessionFetching={sessionFetching} />
+          <div className={styles.shell}>
+            <DesktopSidebar
+              overview={data}
+              activeRoute={routeKey}
+              session={adminSession}
+              returnTo={returnTo}
+              isSessionFetching={sessionFetching}
+            />
+            <main id="console-main" tabIndex={-1} className={styles.main}>
+              <PageHeader
+                session={adminSession}
+                title={pageTitle}
+                description={pageDescription}
+                isFetching={isFetching || modeQuery.isFetching}
+              />
+              {isError || (requiresMode && !mode) ? (
+                <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm" role="alert">
+                  <p>{isError
+                    ? "The server overview could not be refreshed. Cached data is read-only."
+                    : modeQuery.isFetching
+                      ? "Checking publishing mode…"
+                      : modeQuery.data?.error ?? "Publishing mode is unavailable. Changes are disabled."}</p>
+                  <button type="button" className="underline" disabled={isFetching || modeQuery.isFetching}
+                    onClick={() => void Promise.all([refetch(), modeQuery.refetch()])}>
+                    Retry
+                  </button>
+                </div>
+              ) : null}
+              <motion.div
+                className={styles.content}
+                inert={actionsBlocked}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+              >
+                <PageRenderBoundary fallbackRoute="/admin" currentRoute={routeKey === "overview" ? "/admin" : `/admin/${routeKey}`}>
+                  {renderPage(routeKey, data, adminSession, activeModule)}
+                </PageRenderBoundary>
+              </motion.div>
+              <Footer />
+            </main>
+          </div>
+          <MobileBottomNav activeRoute={routeKey} />
+        </div>
+      </MotionConfig>
     </ApiHealthProvider>
   );
 }

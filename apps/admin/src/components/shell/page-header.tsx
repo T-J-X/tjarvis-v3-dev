@@ -1,3 +1,4 @@
+import { CheckIcon, CloudOffIcon } from "lucide-react";
 import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
 import { StatusPill } from "@/components/shared/status";
 import { OwnerMenu } from "@/components/shell/owner-menu";
@@ -21,13 +22,14 @@ export function PageHeader({
   return (
     <header className={styles.header}>
       <div className={styles.titleBlock}>
-        <h1>{title}</h1>
-        <p>{description}</p>
+        <h1 dir="auto">{title}</h1>
+        {description && <p>{description}</p>}
       </div>
       <div className={styles.actions}>
-        <StatusPill state={status === "healthy" ? "rust-data" : "warning"}>
-          {status === "healthy" ? "Connected" : "Cached"}
-        </StatusPill>
+        <span className={styles.connection}>
+          {status === "healthy" ? <CheckIcon aria-hidden="true" /> : <CloudOffIcon aria-hidden="true" />}
+          {status === "healthy" ? "Connected" : "Cached data"}
+        </span>
         <StatusPill state={publishing.state} title={publishing.detail}>
           {publishing.label}
         </StatusPill>
