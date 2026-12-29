@@ -406,3 +406,83 @@
     grid-template-columns: 1fr;
   }
 }
+
+.access {
+  container-type: inline-size;
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.accessSummary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 19px 0;
+  row-gap: 16px;
+}
+.accessSummary div { padding-inline: 20px; overflow-wrap: anywhere; }
+.accessSummary div + div { border-inline-start: 1px solid var(--panel-line); }
+.accessSummary dt { color: var(--text-soft); font-size: 13px; }
+.accessSummary dd {
+  margin: 4px 0 0;
+  font: 650 19px/1.28 var(--font-heading);
+  letter-spacing: -.02em;
+  color: var(--text-strong);
+}
+.accessGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 16px;
+}
+.accessGrid .card {
+  --card-spacing: 20px;
+  --muted-foreground: var(--text-soft);
+  border-radius: 12px;
+  background: var(--panel-fill);
+  box-shadow: none;
+}
+.accessGrid [data-slot="card-title"] { font: 650 20px/1.25 var(--font-heading); letter-spacing: -.02em; }
+.accessGrid [data-slot="card-description"] { font-size: 14px; }
+.accessGrid [data-slot="checkbox"] { border-color: #849ab9; width: 24px; height: 24px; }
+.accessGrid [data-slot="checkbox"][data-state="checked"] { background: #d9e6fa; color: var(--console-navy); }
+.accessGrid .roleList { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.accessGrid .roleField:hover:not([data-disabled="true"]) { transform: none; background: var(--panel-hover); border-color: #7188a8; }
+.accessGrid .roleField[data-selected="true"] { border-color: #91aaca; background: var(--panel-selected); }
+.accessGrid .roleChip {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-color: #6a819f;
+  background: var(--panel-hover);
+  color: var(--text-strong);
+}
+.accessGrid .selectedRoleStrip { min-height: 24px; padding: 0; border: none; background: none; }
+.accessGrid .selectedRoleStrip > span:not([data-slot="badge"]) { color: var(--text-soft); font-size: 13px; }
+.accessGrid .accessFooter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: transparent;
+  padding: 0;
+}
+.accessChanges { grid-column: 1 / -1; display: grid; gap: 12px; }
+.accessFooter > :first-child { color: var(--text-soft); font-size: 14px; margin-inline-end: auto; }
+.accessGrid .saveAlert { margin: 0; padding: 13px 15px; gap: 4px; }
+.accessGrid .saveAlert[role="alert"] { border-color: #834a56; background: #251923; color: #ffd2d6; }
+.accessGrid .saveAlert [data-slot="alert-title"] { font-weight: 650; }
+.accessGrid .saveAlert [data-slot="alert-description"] { color: #e8dfe7; }
+@container (max-width: 780px) {
+  .accessGrid { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 640px) {
+  .accessSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px 0; }
+  .accessSummary div { padding-inline: 14px; }
+  .accessSummary div:nth-child(odd) { border: none; }
+  .accessSummary dd { font-size: 17px; }
+  .accessGrid .card { --card-spacing: 16px; }
+}
+@container (max-width: 560px) {
+  .accessGrid .accessFooter { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .accessFooter > :first-child { grid-column: 1 / -1; }
+}

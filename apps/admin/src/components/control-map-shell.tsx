@@ -28,6 +28,8 @@ import { PublishingPage } from "@/components/console/publishing-page";
 import { LogsPage } from "@/components/console/logs-page";
 import { AnalyticsPage } from "@/components/console/analytics-page";
 import styles from "@/components/control-map-shell.module.css";
+import mesh from "@/components/studio/translation-studio.module.css";
+import { cn } from "@/lib/utils";
 
 import type { ModuleItem } from "@/components/data/modules-data";
 
@@ -169,7 +171,11 @@ export function ControlMapShell({
               returnTo={returnTo}
               isSessionFetching={sessionFetching}
             />
-            <main id="console-main" tabIndex={-1} className={styles.main}>
+            <main
+              id="console-main"
+              tabIndex={-1}
+              className={cn(styles.main, routeKey === "translation/studio" && mesh.studio)}
+            >
               <PageHeader
                 session={adminSession}
                 title={pageTitle}

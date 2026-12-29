@@ -1,7 +1,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LockKeyholeIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { ArrowDownIcon, LockKeyholeIcon, RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
@@ -16,7 +16,7 @@ import {
 } from "@/lib/admin-api";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { StatusPill } from "@/components/shared/status";
@@ -25,6 +25,8 @@ import { sessionIdentity } from "@/components/shell/session-identity";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 
+import glass from "@/components/shell/navigation-glass.module.css";
+import panel from "@/components/console/section-panel.module.css";
 import styles from "./settings-page.module.css";
 
 export function AccessSettingsPage({
@@ -111,77 +113,64 @@ export function AccessSettingsPage({
   }
 
   return (
-    <div className={styles.workspace} data-testid="access-settings-page">
-      <section className={cn(styles.hero, styles.heroAccess)}>
-        <div>
-          <h2>Settings and access</h2>
-          <p>
-            Discord RBAC policy, owner bypass, cached role selection, and the current signed admin session for{" "}
-            {overview.guildName}.
-          </p>
+    <div className={cn(panel.surface, styles.access)} data-testid="access-settings-page">
+      <section className={panel.split} aria-labelledby="access-policy">
+        <div className={panel.paper}>
+          <div className={panel.topLine}>
+            <span className={panel.capsule}><ShieldCheckIcon aria-hidden="true" />Access policy</span>
+            <StatusPill state={account ? "ready" : "needs-proof"}>
+              {account ? "Session ready" : "Login needed"}
+            </StatusPill>
+          </div>
+          <div className={panel.headline}>
+            <div>
+              <h2 id="access-policy" dir="auto">{overview.guildName}</h2>
+              <p>
+                <bdi>{account?.name ?? "Signed out"}</bdi> · {account?.label ?? "Save controls locked"}
+              </p>
+            </div>
+            <div className={panel.actions}>
+              {(!policyQuery.data?.ok || !rolesQuery.data?.ok) && (
+                <Button variant="outline" disabled={policyQuery.isFetching || rolesQuery.isFetching}
+                  onClick={() => void Promise.all([policyQuery.refetch(), rolesQuery.refetch()])}>
+                  Reload policy and roles
+                </Button>
+              )}
+              <Button asChild>
+                <a href="#access-controls">Access controls <ArrowDownIcon aria-hidden="true" /></a>
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/admin/doctor">Open Doctor</Link>
+              </Button>
+            </div>
+          </div>
         </div>
-        <div className={styles.profileCard}>
-          <span className={styles.securityMark} aria-hidden="true">
-            <ShieldCheckIcon />
-          </span>
-          <span>
-            <strong dir="auto">{account?.name ?? "Signed out"}</strong>
-            <small>{account?.label ?? "Save controls locked"}</small>
-          </span>
-          <StatusPill state={account ? "ready" : "needs-proof"}>
-            {account ? "Session ready" : "Login needed"}
-          </StatusPill>
-        </div>
+        <div className={glass.seam} aria-hidden="true" />
+        <dl className={styles.accessSummary} aria-label="Policy summary">
+          <div>
+            <dt>RBAC policy</dt>
+            <dd>{policyStatusText(policyQuery.data, "Waiting for policy")}</dd>
+          </div>
+          <div>
+            <dt>Owner bypass</dt>
+            <dd>{!policy && !draft ? "—" : ownerBypass ? "Allowed" : "Role-only"}</dd>
+          </div>
+          <div>
+            <dt>Selected roles</dt>
+            <dd>{!policy && !draft ? "—" : selectedRoleIds.length}</dd>
+          </div>
+          <div>
+            <dt>Data source</dt>
+            <dd>{overview.apiMode === "rust" ? "Rust API" : "Preview"}</dd>
+          </div>
+        </dl>
       </section>
 
-      <section className={styles.grid}>
-        <Card className={styles.card}>
-          <CardHeader>
-            <CardTitle>Policy summary</CardTitle>
-            <CardDescription>Current Rust-backed access policy for the selected guild.</CardDescription>
-          </CardHeader>
-          <CardContent className={styles.summary}>
-            <span className={styles.summaryCell}>
-              <b>RBAC read</b>
-              <small>{policyStatusText(policyQuery.data, "Waiting for policy")}</small>
-            </span>
-            <span className={styles.summaryCell}>
-              <b>Owner bypass</b>
-              <small>{!policy && !draft ? "—" : ownerBypass ? "Allowed" : "Role-only"}</small>
-            </span>
-            <span className={styles.summaryCell}>
-              <b>Selected roles</b>
-              <small>{!policy && !draft ? "—" : `${selectedRoleIds.length} role(s)`}</small>
-            </span>
-            <span className={styles.summaryCell}>
-              <b>Data source</b>
-              <small>{overview.apiMode === "rust" ? "Rust API" : "Preview"}</small>
-            </span>
-          </CardContent>
-          {wouldLockOut && (
-            <Alert className={styles.saveAlert} variant="destructive">
-              <AlertTitle>No one would be able to sign in with Discord</AlertTitle>
-              <AlertDescription>Allow owner bypass or select at least one synced admin role before saving.</AlertDescription>
-            </Alert>
-          )}
-          <CardFooter className={cn("home-card-actions", styles.actions)}>
-            <StatusPill state={readState}>{policyQuery.isFetching ? "Loading" : policyLabel(policyQuery.data)}</StatusPill>
-            {(!policyQuery.data?.ok || !rolesQuery.data?.ok) && (
-              <Button variant="outline" disabled={policyQuery.isFetching || rolesQuery.isFetching}
-                onClick={() => void Promise.all([policyQuery.refetch(), rolesQuery.refetch()])}>
-                Reload policy and roles
-              </Button>
-            )}
-            <Button asChild variant="outline">
-              <Link href="/admin/doctor">Open Doctor</Link>
-            </Button>
-          </CardFooter>
-        </Card>
-
+      <section id="access-controls" tabIndex={-1} className={styles.accessGrid} aria-label="Dashboard access">
         <Card className={styles.card}>
           <CardHeader>
             <CardTitle>Owner bypass</CardTitle>
-            <CardDescription>Let the configured Discord owner retain access even before role policy is complete.</CardDescription>
+            <CardDescription>Allow the Discord owner to sign in without a selected role.</CardDescription>
           </CardHeader>
           <CardContent>
             <Field
@@ -210,12 +199,17 @@ export function AccessSettingsPage({
               </FieldContent>
             </Field>
           </CardContent>
+          {(policyQuery.isFetching || !policyQuery.data?.ok) && (
+            <CardContent>
+              <StatusPill state={readState}>{policyQuery.isFetching ? "Loading" : policyLabel(policyQuery.data)}</StatusPill>
+            </CardContent>
+          )}
         </Card>
 
-        <Card className={cn(styles.card, styles.wideCard)}>
+        <Card className={styles.card}>
           <CardHeader>
-            <CardTitle>Frontend RBAC roles</CardTitle>
-            <CardDescription>Select cached Discord roles allowed to use the admin panel.</CardDescription>
+            <CardTitle>Administrator roles</CardTitle>
+            <CardDescription>Choose which synced Discord roles can open the dashboard.</CardDescription>
           </CardHeader>
           <CardContent>
             <div className={styles.selectedRoleStrip} aria-label="Selected RBAC roles">
@@ -231,7 +225,7 @@ export function AccessSettingsPage({
             </div>
 
             <FieldSet>
-              <FieldLegend>Available Discord roles</FieldLegend>
+              <FieldLegend className="sr-only">Available Discord roles</FieldLegend>
               <FieldGroup className={styles.roleList}>
                 {roles.length > 0 ? (
                   roles.map((role) => {
@@ -272,8 +266,24 @@ export function AccessSettingsPage({
               </FieldGroup>
             </FieldSet>
           </CardContent>
-          <CardFooter className={cn("home-card-actions", styles.actions)}>
-            <StatusPill state={roleState}>{rolesQuery.isFetching ? "Loading roles" : policyLabel(rolesQuery.data)}</StatusPill>
+          {(rolesQuery.isFetching || !rolesQuery.data?.ok) && (
+            <CardContent>
+              <StatusPill state={roleState}>{rolesQuery.isFetching ? "Loading roles" : policyLabel(rolesQuery.data)}</StatusPill>
+            </CardContent>
+          )}
+        </Card>
+
+        <div className={styles.accessChanges}>
+          {wouldLockOut && (
+            <Alert className={styles.saveAlert} variant="destructive">
+              <AlertTitle>No one would be able to sign in with Discord</AlertTitle>
+              <AlertDescription>Allow owner bypass or select at least one synced admin role before saving.</AlertDescription>
+            </Alert>
+          )}
+          <div className={styles.accessFooter}>
+            <span role="status">
+              {isDirty ? "Unsaved access changes" : "Owner bypass and roles are saved together."}
+            </span>
             <Button variant="outline" disabled={!policy || savePolicy.isPending} onClick={resetPolicy}>
               <RefreshCwIcon data-icon="inline-start" />
               Reset
@@ -281,7 +291,7 @@ export function AccessSettingsPage({
             <Button disabled={!canWrite || !isDirty || wouldLockOut || savePolicy.isPending} onClick={() => savePolicy.mutate()}>
               {savePolicy.isPending ? "Saving..." : "Save RBAC"}
             </Button>
-          </CardFooter>
+          </div>
           {(!session.authenticated || saveResult) && (
             <Alert
               className={styles.saveAlert}
@@ -300,7 +310,7 @@ export function AccessSettingsPage({
               </AlertDescription>
             </Alert>
           )}
-        </Card>
+        </div>
       </section>
     </div>
   );
@@ -311,7 +321,7 @@ function policyLabel(result: AdminApiResult<unknown> | undefined) {
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
