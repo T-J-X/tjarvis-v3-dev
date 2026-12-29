@@ -5,6 +5,7 @@ use serde_json::Value;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 mod events;
+mod translation;
 
 const GUILD: &str = "100000000000000001";
 const OTHER: &str = "100000000000000002";

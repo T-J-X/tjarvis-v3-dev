@@ -41,6 +41,50 @@ python3 -B tests/isolated_runtime.py --bin-dir "${CARGO_TARGET_DIR:-target}/debu
 
 The real CLI checks the source database, creates an archive and restores into a separate fixture for each order of `host` and `hostaddr`. A mismatched identity and an inherited address must fail for all three commands. Rejection must leave the archive set and destination unchanged. The ordinary socket checks still run.
 
+## Translation Mesh provider
+
+V3 keeps LibreTranslate as its default service at `http://libretranslate:5000`. [Compose](../deploy/docker-compose.yml) pins the [official v1.11.0 image](https://hub.docker.com/r/libretranslate/libretranslate/tags?name=v1.11.0) by its multi-platform index. Preserve the shared index so the host can select its native image.
+
+| OCI object | SHA-256 |
+| --- | --- |
+| v1.11.0 index | `0fc2e45e252c94adb64046e8f21a6635f860bdeceeff1a15283434a7b7f98c30` |
+| Linux amd64 | `b8a2fac922e257660b16d23900b8e73c6dd596c007474c4163590e9d3cfe1555` |
+| Linux arm64 | `4c287199eb7014f52c609da493952058c6eaaa3426c08ea4e0ea99e77bb3a458` |
+
+[Upstream source](https://github.com/LibreTranslate/LibreTranslate/tree/9ea7a9939fc60d329465ca49f7870123f0cc57d0) is [AGPLv3](https://github.com/LibreTranslate/LibreTranslate/blob/9ea7a9939fc60d329465ca49f7870123f0cc57d0/LICENSE). Keep applicable notices and corresponding source available when conveying the image. If modifying it, account for the network source offer under section 13. Review each language model's license separately before redistribution. The patch ships no models or third-party binaries.
+
+### Disconnected check on each architecture
+
+Use an isolated Linux amd64 host and an isolated Linux arm64 host in turn. Record native architecture, engine version, image index and selected platform digest. Prepare the image and the seven public files in advance. The standard service image does not include the translation models. A clean offline host needs a populated model cache. This check uses temporary storage and leaves the deployed cache and Compose behavior alone.
+
+1. Resolve the image below and verify both the index and platform digest. Use a preloaded local image for the test. Discard any mismatch.
+2. In an empty directory called `models`, place only the four [Argos packages](https://github.com/argosopentech/argospm-index/blob/ff90de60728f7c1338ff6b75974e4c89b2442d22/index.json) for English ↔ French 1.9 and English ↔ German 1.3, plus `en.onnx`, `fr.onnx` and `de.onnx` from [MiniSBD](https://github.com/LibreTranslate/MiniSBD/releases/tag/v0.0.1). Use the filenames and SHA-256 values in the [fixture](../tests/support/translation_service.py). Make the read-only files accessible to the image user, UID 1032.
+3. Run from the checkout root. The Python fixture runs inside LibreTranslate with only loopback networking. It starts the upstream entrypoint with one worker and no Discord, database or customer data.
+
+```sh
+image='libretranslate/libretranslate:v1.11.0@sha256:0fc2e45e252c94adb64046e8f21a6635f860bdeceeff1a15283434a7b7f98c30'
+docker image inspect --format '{{.Os}}/{{.Architecture}} {{.RepoDigests}}' "$image"
+docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges --tmpfs /tmp:rw,mode=1777 \
+  --tmpfs /home/libretranslate:rw,uid=1032,gid=1032,mode=0700,size=1400m \
+  --tmpfs /app/db:rw,uid=1032,gid=1032,mode=0700 \
+  --mount "type=bind,src=$PWD/models,dst=/tmp/models,readonly" \
+  --mount "type=bind,src=$PWD/tests/support/translation_service.py,dst=/tmp/fixture.py,readonly" \
+  -e LT_DISABLE_WEB_UI=true -e LT_THREADS=1 -e LT_LOAD_ONLY=en,fr,de \
+  -e ARGOS_CHUNK_TYPE=MINISBD -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
+  -e PYTHONDONTWRITEBYTECODE=1 --entrypoint /app/venv/bin/python "$image" /tmp/fixture.py
+```
+
+Expect exactly three languages and all six directed pairs, including French ↔ German with English as the available pivot. Verify a glossary override, its absence on a subsequent request, rejection of malformed glossaries and an unsupported target. [Glossaries arrived in 1.10](https://github.com/LibreTranslate/LibreTranslate/releases/tag/v1.10.0). This tests the service capability. The V3 client sends plain text and has no glossary setting.
+
+Run `cargo test --locked --offline -p tjarvis_translation -p tjarvis_web --lib` for loop prevention, HTTP failures, malformed JSON and the 10-second client timeout. The isolated `--workspace-tests` run above also exercises the authenticated preview and all six Test receipts in PostgreSQL against synthetic channels. A group Test plans dry runs without contacting the provider. Keep model correctness and receipt checks separate. Record timeouts and memory on both targets before declaring either host ready.
+
+### Optional future provider
+
+[Google Cloud Translation Basic v2](https://docs.cloud.google.com/translate/docs/reference/rest/v2/translate) would require a dedicated server-side adapter. No alternate provider or failover is enabled. Require explicit customer consent for message transfer, project billing and quotas. Resolve the authorized guild to its customer's secret reference. Prefer a restricted service identity and short-lived OAuth credentials. Never expose or log secrets, token-bearing URLs, or message text. Isolate caches, limits and audit events by tenant and guild. Support rotation and revocation.
+
+The adapter would use [language inventory](https://docs.cloud.google.com/translate/docs/reference/rest/v2/languages) and `POST /language/translate/v2` with `q`, `source`, `target` and `format=text`. Map `data.translations[].translatedText` back to the original inputs. Preserve permission, timeout, loop and dry-run checks. Keep glossary support disabled for Basic. On missing authorization, limits or provider failure, stop and report the error without switching providers or retrying a billed request automatically.
+
 ## Packaging checks
 
 ```sh
