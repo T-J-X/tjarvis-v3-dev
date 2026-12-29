@@ -2,7 +2,11 @@
 
 import Link from "next/link";
 import { PublishingModeControl } from "@/components/shared/publishing-mode-control";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowRightIcon, ChevronRightIcon, HouseIcon } from "lucide-react";
+import kit from "@/components/dashboard/dashboard-kit.module.css";
+import panel from "@/components/console/section-panel.module.css";
+import glass from "@/components/shell/navigation-glass.module.css";
+import mesh from "./translation-studio.module.css";
 
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
@@ -34,33 +38,89 @@ export function StudioPage({
   const state = check ? toReadiness(check.state) : "planning";
 
   if (mode === "workspace") {
-    return (
-      <div className={cn("studio-page", "studio-workflow-page", "studio-builder-page", `studio-page-${studio.theme}`)}>
-        <nav className="studio-breadcrumbs" aria-label="Breadcrumb">
-          <Link href="/admin">Admin</Link>
-          <span>/</span>
-          <Link href="/admin/modules">Studios</Link>
-          <span>/</span>
-          <Link href={studio.href}>{studio.title}</Link>
-          <span>/</span>
-          <strong>Studio</strong>
-        </nav>
+    const isEvents = studio.id === "events";
+    const hasPanel = isEvents || studio.id === "translation";
+    const separator = isEvents ? <ChevronRightIcon aria-hidden="true" /> : <span aria-hidden="true">/</span>;
+    const readiness = (
+      <CardAction>
+        <StatusPill state={state} title={check?.detail}>{check?.label ?? "No check"}</StatusPill>
+      </CardAction>
+    );
 
-        <PublishingModeControl overview={overview} session={session} />
+    return (
+      <div className={cn(
+        "studio-page", "studio-workflow-page", "studio-builder-page", `studio-page-${studio.theme}`,
+        hasPanel && [panel.surface, kit.workspace],
+      )}>
+        {hasPanel ? (
+          <section className={panel.split} aria-labelledby="studio-task">
+            <div className={panel.paper}>
+              <div className={cn("studio-builder-shell-header", panel.topLine)}>
+                <nav className={isEvents ? panel.crumbs : mesh.crumbs} aria-label="Breadcrumb">
+                  <Link href="/admin" aria-label="Admin">
+                    {isEvents && <HouseIcon aria-hidden="true" />}
+                    <span>Admin</span>
+                  </Link>
+                  {separator}
+                  <Link href="/admin/modules">{isEvents ? "Studios" : "Studio"}</Link>
+                  {separator}
+                  <Link href={studio.href} className={isEvents ? panel.capsule : undefined}>
+                    {isEvents ? "Calendar" : "Translation"}
+                  </Link>
+                </nav>
+                {readiness}
+              </div>
+              <div className={panel.headline}>
+                <div>
+                  <h2 id="studio-task" className={isEvents ? undefined : mesh.task}>
+                    {isEvents ? "Schedule an event" : "Connect channels"}
+                  </h2>
+                  <p>{isEvents
+                    ? "Choose a source, set a time and preview the Discord post."
+                    : "Translate in one direction or link a group of channels."}</p>
+                </div>
+                <div className={panel.actions}>
+                  <Button asChild>
+                    <a href={isEvents ? "#recent-events" : "#linked-meshes"}>
+                      {isEvents ? "Recent events" : "Linked meshes"}
+                      <ArrowDownIcon aria-hidden="true" />
+                    </a>
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <div className={glass.seam} aria-hidden="true" />
+            <PublishingModeControl overview={overview} session={session} />
+          </section>
+        ) : (
+          <>
+            <nav className="studio-breadcrumbs" aria-label="Breadcrumb">
+              <Link href="/admin">Admin</Link>
+              <span>/</span>
+              <Link href="/admin/modules">Studios</Link>
+              <span>/</span>
+              <Link href={studio.href}>{studio.title}</Link>
+              <span>/</span>
+              <strong>Studio</strong>
+            </nav>
+
+            <PublishingModeControl overview={overview} session={session} />
+          </>
+        )}
 
         <Card className="studio-builder-shell">
-          <CardHeader className="studio-builder-shell-header">
-            <span className={cn("module-icon", statusClass(state))}>
-              <Icon />
-            </span>
-            <div>
-              <CardTitle>{studioWorkspaceTitle(studio)}</CardTitle>
-              <CardDescription>{studio.summary}</CardDescription>
-            </div>
-            <CardAction>
-              <StatusPill state={state} title={check?.detail}>{check?.label ?? "No check"}</StatusPill>
-            </CardAction>
-          </CardHeader>
+          {!hasPanel && (
+            <CardHeader className="studio-builder-shell-header">
+              <span className={cn("module-icon", statusClass(state))}>
+                <Icon />
+              </span>
+              <div>
+                <CardTitle>{studioWorkspaceTitle(studio)}</CardTitle>
+                <CardDescription>{studio.summary}</CardDescription>
+              </div>
+              {readiness}
+            </CardHeader>
+          )}
           <CardContent className="studio-builder-shell-content">
             {renderStudioWorkbench(studio, overview, session)}
             <Accordion type="single" collapsible className="studio-advanced-accordion">

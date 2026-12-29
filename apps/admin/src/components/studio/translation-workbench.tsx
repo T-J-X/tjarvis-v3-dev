@@ -423,12 +423,13 @@ export function TranslationMeshWorkbench({
   const groupAvailable = !isEditingGroup || mesh.groups.some((item) => item.group.id === editingGroupId);
   const canCreateGroup = canWrite && !busy && Boolean(groupName.trim()) && targetsReady && groupAvailable;
 
+  const activeMesh = meshMap.length ? meshMap[activeMeshPageIndex % meshMap.length] : null;
+
   return (
-    <div className={styles.studioFlowLayout} data-testid="translation-workbench">
-      <main className={styles.studioFlowMain}>
+    <div className={cn(styles.studioFlowLayout, styles.workspace)} data-testid="translation-workbench">
+      <div className={styles.studioFlowMain}>
         <GlassPanel
-          title="Translation Mesh"
-          description="Build one translation map across Discord channels."
+          title="Mesh summary"
           state={health}
         >
           <div className={styles.statGrid}>
@@ -438,12 +439,30 @@ export function TranslationMeshWorkbench({
           </div>
         </GlassPanel>
 
-        <div className={styles.translationWorkbench} style={{ display: "grid", gap: "14px" }}>
+        <div className={styles.translationWorkbench}>
+          {activeMesh && (
+            <TranslationMeshMap
+              title={activeMesh.title}
+              nodes={activeMesh.nodes}
+              routes={activeMesh.routes}
+              sourceChannelId={routeSourceChannelId}
+              sourceLanguage={safeSourceLanguage}
+              activeRouteId={activeMeshRouteId}
+              totalPages={meshMap.length}
+              currentPage={activeMeshPageIndex % meshMap.length}
+              onPageChange={setActiveMeshPageIndex}
+              onNodeSelect={(node) => {
+                setSourceChannelId(node.id);
+                setSourceLanguage(node.language);
+              }}
+              onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
+            />
+          )}
           <div className={styles.studioFlowMain}>
             <FieldSet className={styles.sourceForm}>
               <FieldLegend>Create translation route</FieldLegend>
               <FieldDescription>
-                Creates a one-way Rust translation route. New routes start paused so you can run a test mode check first.
+                New one-way routes start paused. Test delivery before you enable a route.
               </FieldDescription>
               {/* These two channel grids have fixed layouts. FieldGroup adds an inline-size
                   container which can collapse in Chromium when the warning appears. */}
@@ -479,7 +498,7 @@ export function TranslationMeshWorkbench({
             <FieldSet className={styles.sourceForm}>
               <FieldLegend>{isEditingGroup ? "Edit linked mesh" : "Create linked mesh"}</FieldLegend>
               <FieldDescription>
-                Add one row per language channel. TJARVIS mirrors a Discord message from any row to every other row in the mesh.
+                Add a channel for each language. TJARVIS mirrors messages to the other channels in this group.
               </FieldDescription>
               <FieldGroup className={styles.formGrid}>
                 <Field className={styles.fullSpan}>
@@ -542,30 +561,11 @@ export function TranslationMeshWorkbench({
               </div>
             </FieldSet>
           </div>
-
-          <div style={{ display: "grid" }}>
-                {meshMap.length > 0 && (
-                  <TranslationMeshMap
-                    title={meshMap[activeMeshPageIndex % meshMap.length]?.title ?? "Translation Mesh"}
-                    nodes={meshMap[activeMeshPageIndex % meshMap.length]?.nodes ?? []}
-                    routes={meshMap[activeMeshPageIndex % meshMap.length]?.routes ?? []}
-                    activeRouteId={activeMeshRouteId}
-                    totalPages={meshMap.length}
-                    currentPage={activeMeshPageIndex % meshMap.length}
-                    onPageChange={setActiveMeshPageIndex}
-                    onNodeSelect={(node) => {
-                      setSourceChannelId(node.id);
-                      setSourceLanguage(node.language);
-                    }}
-                    onRouteSelect={(route) => setActiveMeshRouteId(route.id)}
-                  />
-                )}
-          </div>
         </div>
 
         <GlassPanel title="Single routes" description="One-way translation paths.">
           {mesh.routes.length > 0 ? (
-            <Table className={styles.sourceTable}>
+            <Table className={styles.records}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Route</TableHead>
@@ -577,19 +577,19 @@ export function TranslationMeshWorkbench({
               <TableBody>
                 {mesh.routes.map((route) => (
                   <TableRow key={route.id}>
-                    <TableCell>
+                    <TableCell data-label="Route">
                       <span className={styles.textPickButton}>
                         <strong>{channelNameForId(mesh.channelOptions, route.source_channel_id)}</strong>
                         <small>to {channelNameForId(mesh.channelOptions, route.target_channel_id)}</small>
                       </span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Languages">
                       {languageLabel(route.source_language)} to {languageLabel(route.target_language)}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Status">
                       <StatusPill state={route.enabled ? "ready" : "watch"}>{route.enabled ? "Enabled" : "Paused"}</StatusPill>
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Actions">
                       <div className={styles.actionButtons}>
                         <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => testRoute.mutate(route.id)}>
                           <EyeIcon data-icon="inline-start" />
@@ -628,9 +628,9 @@ export function TranslationMeshWorkbench({
           )}
         </GlassPanel>
 
-        <GlassPanel title="Linked meshes" description="Multi-channel translation fanouts.">
+        <GlassPanel id="linked-meshes" title="Linked meshes" description="Messages go to every other channel in the group.">
           {mesh.groups.length > 0 ? (
-            <Table className={styles.eventTable}>
+            <Table className={styles.records}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Mesh</TableHead>
@@ -642,13 +642,13 @@ export function TranslationMeshWorkbench({
               <TableBody>
                 {mesh.groups.map((item) => (
                   <TableRow key={item.group.id}>
-                    <TableCell>
+                    <TableCell data-label="Mesh">
                       <span className={styles.textPickButton}>
                         <strong>{item.group.name}</strong>
-                        <small>{item.channels.length} channel(s)</small>
+                        <small>{item.channels.length} {item.channels.length === 1 ? "channel" : "channels"}</small>
                       </span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Channels">
                       <div className={styles.channelRow}>
                         {item.channels.map((channel) => (
                           <span key={`${item.group.id}-${channel.channel_id}`}>
@@ -658,12 +658,12 @@ export function TranslationMeshWorkbench({
                         ))}
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Status">
                       <StatusPill state={item.group.enabled ? "ready" : "watch"}>
                         {item.group.enabled ? "Enabled" : "Paused"}
                       </StatusPill>
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label="Actions">
                       <div className={styles.actionButtons}>
                         <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => editGroup(item)}>
                           <PencilIcon data-icon="inline-start" />
@@ -705,7 +705,7 @@ export function TranslationMeshWorkbench({
             </Empty>
           )}
         </GlassPanel>
-      </main>
+      </div>
 
       <aside className={styles.studioRail}>
         <LiveDiscordCard
@@ -719,7 +719,7 @@ export function TranslationMeshWorkbench({
           ]}
         />
         
-        <GlassPanel title="Proof checklist" description="Only blocked or proof-needed states should pull owner attention.">
+        <GlassPanel title="Proof checklist">
           <ProofChecklist
             items={[
               {

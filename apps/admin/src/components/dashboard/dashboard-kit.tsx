@@ -147,6 +147,7 @@ export function RightStatusRail({
 }
 
 export function GlassPanel({
+  id,
   title,
   description,
   state,
@@ -154,6 +155,7 @@ export function GlassPanel({
   actions,
   className,
 }: {
+  id?: string;
   title: string;
   description?: string;
   state?: ReadinessState;
@@ -162,7 +164,12 @@ export function GlassPanel({
   className?: string;
 }) {
   return (
-    <section className={cn(styles.glassPanel, className)}>
+    <section
+      id={id}
+      aria-label={id ? title : undefined}
+      tabIndex={id ? -1 : undefined}
+      className={cn(styles.glassPanel, className)}
+    >
       <div className={styles.panelHead}>
         <div>
           <h3>{title}</h3>
@@ -351,6 +358,8 @@ export function TranslationMeshMap({
   title = "Translation Mesh",
   nodes,
   routes,
+  sourceChannelId,
+  sourceLanguage,
   activeRouteId,
   totalPages = 1,
   currentPage = 0,
@@ -361,6 +370,8 @@ export function TranslationMeshMap({
   title?: string;
   nodes: MeshNode[];
   routes: MeshRoute[];
+  sourceChannelId?: string;
+  sourceLanguage: string;
   activeRouteId?: string | null;
   totalPages?: number;
   currentPage?: number;
@@ -369,28 +380,32 @@ export function TranslationMeshMap({
   onRouteSelect?: (route: MeshRoute) => void;
 }) {
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  // Only a short, single row has room for distinct links. Other maps use the
+  // same channel and route controls in normal flow, even with repeated languages.
+  const singleRow = nodes.length > 1 && nodes.length <= 3 && nodes.every((node) => node.y === 50);
+  const channels = singleRow ? [...nodes].sort((a, b) => a.x - b.x) : nodes;
 
   return (
     <section className={styles.meshMap} aria-label="Translation mesh route map">
       <div className={styles.panelHead}>
         <div>
           <h3>{title}</h3>
-          <p>Saved channels and routes from TJARVIS, shown as the owner will reason about them.</p>
+          <p>{nodes.length ? "Choose a channel to set the route source." : "Choose channels below to preview the route."}</p>
         </div>
-        <div className="flex items-center gap-4">
+        <div className={styles.mapControls}>
           {totalPages > 1 && (
-            <div className="flex items-center gap-1 text-sm bg-muted/50 rounded-lg p-1">
-              <button 
-                type="button" 
-                className="hover:bg-background rounded p-1"
+            <div className={styles.mapPager}>
+              <button
+                type="button"
+                aria-label="Previous mesh"
                 onClick={() => onPageChange?.(currentPage > 0 ? currentPage - 1 : totalPages - 1)}
               >
                 &larr;
               </button>
               <span className="px-2">{currentPage + 1} / {totalPages}</span>
-              <button 
-                type="button" 
-                className="hover:bg-background rounded p-1"
+              <button
+                type="button"
+                aria-label="Next mesh"
                 onClick={() => onPageChange?.((currentPage + 1) % totalPages)}
               >
                 &rarr;
@@ -402,14 +417,17 @@ export function TranslationMeshMap({
           </StatusPill>
         </div>
       </div>
-      <div className={styles.meshCanvas}>
+      <div className={styles.meshCanvas} data-single-row={singleRow}>
         <svg className={styles.meshSvg} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          {routes.map((route) => {
+          {singleRow && routes.map((route) => {
             const from = nodesById.get(route.from);
             const to = nodesById.get(route.to);
             if (!from || !to) {
               return null;
             }
+            const path = nodes.length === 3 && Math.abs(from.x - to.x) === 60
+              ? `M ${from.x} 42 Q 50 -28 ${to.x} 42`
+              : `M ${from.x} 50 H ${to.x}`;
             return (
               <g
                 className={cn(styles.meshRoute, meshRouteStateClass(route.state))}
@@ -417,33 +435,49 @@ export function TranslationMeshMap({
                 key={route.id}
                 onClick={() => onRouteSelect?.(route)}
               >
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} />
-                <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} />
+                <path d={path} />
+                <path d={path} />
               </g>
             );
           })}
         </svg>
-        {nodes.map((node) => (
+        {channels.map((node) => (
           <button
             className={cn(styles.meshNode, meshRouteStateClass(node.state ?? "test"))}
             key={node.id}
-            style={{ left: `${node.x}%`, top: `${node.y}%` }}
+            aria-pressed={sourceChannelId === node.id && sourceLanguage === node.language}
             type="button"
             onClick={() => onNodeSelect?.(node)}
           >
             <b>{formatMeshLanguage(node.language)}</b>
             <strong>{node.label}</strong>
-            <small>{node.detail}</small>
+            {node.detail !== title && <small>{node.detail}</small>}
           </button>
         ))}
       </div>
-      <div className={styles.routeLegend}>
-        {routes.slice(0, 6).map((route) => (
-          <span className={meshRouteStateClass(route.state)} key={route.id}>
-            {route.label || "Route"}
-          </span>
-        ))}
-      </div>
+      {routes.length > 0 && (
+        <div className={styles.routeLegend} role="group" aria-label="Translation routes">
+          {routes.map((route) => {
+            const from = nodesById.get(route.from)?.label ?? route.from;
+            const to = nodesById.get(route.to)?.label ?? route.to;
+            const direction = route.label.includes("<->") ? "↔" : "→";
+            const description = `${from} ${direction} ${to}, ${route.state}`;
+            return (
+              <button
+                key={route.id}
+                className={meshRouteStateClass(route.state)}
+                type="button"
+                aria-pressed={activeRouteId === route.id}
+                title={description}
+                onClick={() => onRouteSelect?.(route)}
+              >
+                {route.label.replace(/<?->/, direction) || "Route"}
+                <span className="sr-only"> {description}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

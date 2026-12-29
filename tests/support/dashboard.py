@@ -158,6 +158,78 @@ def publish_controls(page, queue):
         page.set_viewport_size(original)
 
 
+def check_record_layout(page, section_id, labels):
+    # Narrow tables must keep actions next to the record. The page itself can
+    # fit the screen even while an inner table clips its controls.
+    original = page.viewport_size
+    panel = page.locator("#" + section_id)
+    table = panel.locator("[data-slot=table-container]")
+    expect(table).to_be_visible()
+    try:
+        for width in (320, 390, 1440):
+            page.set_viewport_size({"width": width, "height": 844})
+            check(table.evaluate("""(box, labels) => {
+                const actions = [...box.querySelectorAll('td [data-slot="button"]')];
+                return box.scrollWidth <= box.clientWidth + 1 && labels.every(label => {
+                    const button = actions.find(el => el.innerText.trim() === label);
+                    if (!button) return false;
+                    const b = button.getBoundingClientRect(), outer = box.getBoundingClientRect();
+                    const range = document.createRange();
+                    range.selectNodeContents(button);
+                    return b.height >= 44 && b.left >= outer.left && b.right <= outer.right + 1
+                        && button.scrollWidth <= button.clientWidth + 1
+                        && range.getBoundingClientRect().height < 25;
+                });
+            }""", labels), f"{section_id} actions fit on a single line at {width}px")
+            if section_id == "linked-meshes":
+                diagram = page.get_by_role("region", name="Translation mesh route map")
+                check(diagram.evaluate("""map => {
+                    const bounds = map.getBoundingClientRect();
+                    const count = map.querySelector('.status-badge').getBoundingClientRect();
+                    const nodes = [...map.querySelectorAll('button[aria-pressed]')]
+                        .filter(el => !el.closest('[role="group"]')).map(el => el.getBoundingClientRect());
+                    return count.right <= bounds.right && count.left >= bounds.left
+                        && nodes.length === 3 && nodes.every((node, i) =>
+                            node.left >= bounds.left && node.right <= bounds.right && node.height >= 44
+                            && nodes.slice(i + 1).every(other => node.right <= other.left
+                                || node.left >= other.right || node.bottom <= other.top || node.top >= other.bottom));
+                }"""), f"mesh count and three separate channel controls fit at {width}px")
+                if width == 1440:
+                    graph = diagram.locator("svg:has(g[data-active])")
+                    expect(graph).to_be_visible()
+                    expect(graph.locator("g[data-active]")).to_have_count(3)
+                    routes = diagram.get_by_role("group", name="Translation routes").get_by_role("button")
+                    expect(routes).to_have_count(3)
+                    routes.first.press("Enter")
+                    expect(routes.first).to_have_attribute("aria-pressed", "true")
+                    expect(graph.locator('g[data-active="true"]')).to_have_count(1)
+                    print("Dashboard passed: desktop graph reflects keyboard route selection", flush=True)
+    finally:
+        page.set_viewport_size(original)
+
+
+def access_controls(page, origin):
+    page.goto(origin + "/admin/settings", wait_until="domcontentloaded")
+    studio = page.get_by_test_id("access-settings-page")
+    owner = studio.locator("#owner-bypass")
+    role = studio.locator('button[id^="rbac-role-"]').first
+    save = studio.get_by_role("button", name="Save RBAC")
+    warning = studio.get_by_text("No one would be able to sign in with Discord", exact=True)
+    expect(owner).to_be_enabled()
+    expect(owner).to_be_checked()
+    expect(save).to_be_disabled()
+    owner.click()
+    expect(warning).to_be_visible()
+    expect(save).to_be_disabled()
+    role.click()
+    expect(warning).not_to_be_visible()
+    expect(save).to_be_enabled()
+    studio.get_by_role("button", name="Reset", exact=True).click()
+    expect(role).not_to_be_checked()
+    expect(save).to_be_disabled()
+    check(owner.is_checked(), "Settings blocks lockout and resets both access changes without saving")
+
+
 def events_studio(page):
     studio = page.get_by_test_id("events-workbench")
 
@@ -202,6 +274,7 @@ def events_studio(page):
     expect(queue).to_be_enabled()
     selected = studio.locator("tbody tr[data-state=selected]")
     check(selected.count() == 1, "one saved event is selected")
+    check_record_layout(page, "recent-events", ["Queue test"])
     queue.click()
     expect(studio.get_by_text("Announcement queued", exact=True)).to_be_visible()
     deadline = time.monotonic() + 45
@@ -463,6 +536,19 @@ def translation_editor(page, origin):
         save = studio.get_by_role("button", name="Save mesh", exact=True)
         test = studio.get_by_role("button", name="Test", exact=True)
         expect(create).to_be_enabled()
+        expect(test).to_be_visible()
+        check(page.locator("#console-main").evaluate("""async main => {
+            await document.fonts.ready;
+            const uses = (selector, family) => {
+                const el = main.querySelector(selector);
+                return el && getComputedStyle(el).fontFamily.split(",")[0].includes(family)
+                    && [...document.fonts].some(face => face.status === "loaded" && face.family.includes(family));
+            };
+            return uses("h1", "Saira Condensed") && uses("#studio-task", "Saira Condensed")
+                && uses("#studio-task + p", "Titillium Web")
+                && parseFloat(getComputedStyle(main.querySelector("#studio-task")).letterSpacing) > 0;
+        }"""), "Translation Mesh loads its local display and text faces")
+        check_record_layout(page, "linked-meshes", ["Edit", "Test", "Enable", "Delete"])
         controls.first.click()
         page.get_by_role("option").filter(has_text="qa-mesh").click()
         studio.get_by_role("button", name="Edit", exact=True).click()
@@ -636,6 +722,7 @@ def exercise(browser, origin, backend):
         rust_console(page, backend)
         check_navigation(page, origin)
         check_dashboard(page, origin)
+        access_controls(page, origin)
         translation_editor(page, origin)
         page.set_viewport_size({"width": 320, "height": 720})
         compact_studios(page, origin)

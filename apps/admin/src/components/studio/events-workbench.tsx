@@ -490,13 +490,12 @@ export function EventsCalendarWorkbench({
   ] satisfies ProofItem[];
 
   return (
-    <div className={styles.studioFlowLayout} data-testid="events-workbench">
-      <main className={styles.studioFlowMain}>
+    <div className={cn(styles.studioFlowLayout, styles.workspace)} data-testid="events-workbench">
+      <div className={styles.studioFlowMain}>
         <StudioStepper steps={eventSteps} value={activeStep} onValueChange={setActiveStep} />
 
         <GlassPanel
-          title="Events Studio"
-          description="Build one event path at a time: choose a source, shape the schedule, preview Discord, then test before publishing."
+          title="Event summary"
           state={calendar.eventsState}
         >
           <div className={styles.statGrid}>
@@ -507,7 +506,7 @@ export function EventsCalendarWorkbench({
         </GlassPanel>
 
         {activeStep === "source" ? (
-          <GlassPanel title="Event source" description="Pick how TJARVIS should receive event data.">
+          <GlassPanel title="Event source" description="Enter an event or import a feed.">
             <FieldSet className={styles.flowFieldSet}>
               <FieldLegend>Source type</FieldLegend>
               <ToggleGroup
@@ -785,9 +784,9 @@ export function EventsCalendarWorkbench({
           </Alert>
         ) : null}
 
-        <GlassPanel title="Recent events" description="Stored event records and queue actions from the Rust event API." state={calendar.eventsState}>
+        <GlassPanel id="recent-events" title="Recent events" description="Choose an event to review it or queue an announcement." state={calendar.eventsState}>
           {calendar.events.length > 0 ? (
-            <Table className={styles.eventTable}>
+            <Table className={styles.records}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Event</TableHead>
@@ -802,15 +801,15 @@ export function EventsCalendarWorkbench({
                   if (!id) return null;
                   return (
                     <TableRow data-state={id === activeEventId ? "selected" : undefined} key={id}>
-                      <TableCell>
+                      <TableCell data-label="Event">
                         <button className={styles.textPickButton} type="button" disabled={busy} onClick={() => setSelectedEventId(id)}>
                           <strong>{eventTitle(event)}</strong>
                           <small>{stringField(event, "location") ?? "No location set"}</small>
                         </button>
                       </TableCell>
-                      <TableCell>{eventTimeLabel(event)}</TableCell>
-                      <TableCell>{stringField(event, "instance_status") ?? "scheduled"}</TableCell>
-                      <TableCell>
+                      <TableCell data-label="When">{eventTimeLabel(event)}</TableCell>
+                      <TableCell data-label="Status">{stringField(event, "instance_status") ?? "scheduled"}</TableCell>
+                      <TableCell data-label="Webhook">
                         <Button
                           type="button"
                           size="sm"
@@ -842,7 +841,7 @@ export function EventsCalendarWorkbench({
             </Empty>
           )}
         </GlassPanel>
-      </main>
+      </div>
 
       <aside className={styles.studioRail}>
         <DiscordPreviewCard
@@ -863,7 +862,7 @@ export function EventsCalendarWorkbench({
             { id: "events", label: `Events · ${calendar.eventsLabel}`, state: calendar.eventsState },
           ]}
         />
-        <GlassPanel title="Proof checklist" description="Only blocked or proof-needed states should pull owner attention.">
+        <GlassPanel title="Proof checklist">
           <ProofChecklist items={proofItems} />
         </GlassPanel>
         {!canWrite ? (

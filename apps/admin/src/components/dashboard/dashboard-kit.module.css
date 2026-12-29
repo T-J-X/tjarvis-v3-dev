@@ -155,8 +155,7 @@
 .liveCard p,
 .workflowCard p,
 .discordPreview small,
-.meshNode small,
-.routeLegend span {
+.meshNode small {
   color: var(--text-soft);
   font-size: 12px;
   line-height: 1.42;
@@ -453,8 +452,7 @@
   gap: 7px;
 }
 
-.discordMeta span,
-.routeLegend span {
+.discordMeta span {
   border: 1px solid var(--divider);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.035);
@@ -462,113 +460,110 @@
 }
 
 .meshMap {
-  position: relative;
+  container: route-map / inline-size;
   display: grid;
-  min-height: 360px;
-  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
   padding: 16px;
+  min-width: 0;
 }
-
+.meshMap .panelHead, .mapControls, .routeLegend, .mapPager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.meshMap .panelHead { overflow-wrap: anywhere; }
+.meshMap .panelHead:not(:has(.mapPager)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 8px;
+}
+.meshMap .panelHead:not(:has(.mapPager)) > div:first-child { display: contents; }
+.meshMap .panelHead p { grid-column: 1 / -1; }
+.mapControls { grid-area: 1 / 2; }
+.mapPager { font-variant-numeric: tabular-nums; gap: 0; }
 .meshCanvas {
   position: relative;
-  min-height: 260px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
-
-.meshSvg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.meshRoute {
+.meshSvg { display: none; }
+.meshNode, .mapPager button, .routeLegend button {
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #536682;
+  border-radius: 9px;
+  background: #121d31;
+  color: var(--route-color, #d7e4f6);
+  font-size: 14px;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-
-.meshRoute line:first-child {
-  stroke: rgba(255, 255, 255, 0.1);
-  stroke-width: 10;
+.meshMap button:hover, .meshMap button[aria-pressed="true"] {
+  border-color: #a4b9d4;
+  background: #274062;
+  color: white;
 }
-
-.meshRoute line:last-child {
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-dasharray: 8 10;
-  filter: drop-shadow(0 0 10px currentColor);
-}
-
-.meshRoute[data-active="true"] line:last-child {
-  animation: route-dash 1.1s linear infinite;
-}
-
+.meshMap button:focus-visible { outline: 2px solid #d9e6fa; outline-offset: 2px; }
+.mapPager button { width: 44px; font-size: 18px; }
 .meshNode {
-  position: absolute;
   display: grid;
-  min-width: 132px;
-  gap: 4px;
-  border: 1px solid currentColor;
-  border-radius: 8px;
-  background:
-    radial-gradient(circle at 50% 0%, color-mix(in srgb, currentColor 22%, transparent), transparent 62%),
-    rgba(7, 10, 20, 0.86);
-  box-shadow: 0 0 28px color-mix(in srgb, currentColor 14%, transparent);
-  color: var(--tj-cyan, var(--cyan));
-  padding: 10px;
-  text-align: left;
-  transform: translate(-50%, -50%);
-  transition: box-shadow var(--duration-fast) var(--ease-out-expo);
+  position: relative;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 12px;
+  padding: 11px 13px;
+  text-align: start;
 }
-
-.meshNode:hover,
-.meshNode:focus-visible {
-  box-shadow: 0 0 34px color-mix(in srgb, currentColor 30%, transparent);
-}
-
-.meshNode b {
-  color: currentColor;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.routeLegend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 12px;
-}
-
-.stateLive {
-  color: var(--tj-cyan, var(--cyan));
-  box-shadow: 0 0 20px rgba(34, 211, 238, 0.2);
-}
-
-.stateTest {
-  color: var(--tj-blue, var(--blue));
-  box-shadow: 0 0 20px rgba(59, 130, 246, 0.2);
-}
-
-.stateNeedsProof {
-  color: var(--tj-amber, var(--amber));
-  animation: indicator-pulse 2.5s infinite;
-}
-
-.stateFailed {
-  color: var(--tj-red, var(--rose));
-  animation: indicator-pulse 2.5s infinite;
-}
-
-.statePaused {
-  color: var(--text-dim);
-  box-shadow: none;
-  background: rgba(12, 16, 28, 0.4);
-}
-
-@keyframes route-dash {
-  to {
-    stroke-dashoffset: -36;
+.meshNode strong { font: 700 15px/1.22 var(--font-heading); }
+.meshNode b { font: 500 14px/1.2 var(--font-jetbrains-mono), monospace; letter-spacing: .03em; }
+.meshNode small { grid-column: 2; }
+.routeLegend { max-height: 208px; overflow-y: auto; padding: 4px; }
+.routeLegend button { padding: 7px 12px; font: 700 15px/1.3 var(--font-heading); }
+.meshMap button[aria-pressed="true"] { box-shadow: inset 0 -3px #d2e2fa; }
+.stateLive { --route-color: #c4ecd8; }
+.stateTest { --route-color: #c7dcf7; }
+.stateNeedsProof { --route-color: #ffdfae; }
+.stateFailed { --route-color: #ffc5c7; }
+.statePaused { --route-color: var(--text-soft); }
+/* Use normal-flow grid cells so long channel names can increase the row height.
+   Route lines are decoration. Every connection has a keyboard control below. */
+@container route-map (min-width: 540px) {
+  .meshCanvas[data-single-row="true"] {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding: 36px 5% 24px;
+    gap: 7cqw;
   }
+  .meshCanvas[data-single-row="true"] .meshNode {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    padding: 13px clamp(8px, 1.5cqw, 13px);
+    gap: 5px;
+  }
+  .meshCanvas[data-single-row="true"] .meshNode strong {
+    font-size: clamp(14px, 2.1cqw, 17px);
+    letter-spacing: -.015em;
+  }
+  .meshCanvas[data-single-row="true"] .meshNode small { grid-column: 1; }
+  .meshCanvas[data-single-row="true"] .meshSvg {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .routeLegend { justify-content: center; }
 }
+.meshRoute { cursor: pointer; }
+.meshRoute path { fill: none; vector-effect: non-scaling-stroke; }
+.meshRoute path:first-child { stroke: transparent; stroke-width: 18; }
+.meshRoute path:last-child { stroke: var(--route-color); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 5 6; }
+.meshRoute:hover path:last-child { stroke: white; stroke-width: 3; }
+.meshRoute[data-active="true"] path:last-child { stroke: white; stroke-width: 3; stroke-dasharray: none; }
 
 @media (max-width: 720px) {
   .proofCard {
@@ -580,13 +575,6 @@
     justify-self: start;
   }
 
-  .meshMap {
-    min-height: 520px;
-  }
-
-  .meshCanvas {
-    min-height: 430px;
-  }
 }
 
 @container (max-width: 605px) {
@@ -597,8 +585,83 @@
   .stepContent b { font-size: 11px; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .meshRoute[data-active="true"] line:last-child {
-    animation: none;
+.workspace :is(.glassPanel, .meshMap, .liveCard, .discordPreview) {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: clamp(15px, 1.4vw, 20px);
+  background: var(--panel-fill);
+  border: 1px solid var(--panel-line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.workspace :is(.glassPanel, .meshMap, .liveCard, .discordPreview, .metricTile, .proofCard) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.workspace .panelHead h3 { font: 650 19px/1.25 var(--font-heading); letter-spacing: -.022em; }
+.workspace .panelHead p { margin: 4px 0 0; color: var(--text-soft); font-size: 14px; line-height: 1.5; }
+.workspace .panelHead > div { min-width: 0; }
+.workspace .panelHead > [data-slot="badge"] { flex: none; }
+.workspace .stepper {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.workspace .stepper [data-slot="toggle-group-item"][data-state="on"] {
+  color: white;
+  background: var(--panel-selected);
+  border-color: #849bbb;
+}
+.workspace .stepper [data-slot="toggle-group-item"] { border-radius: 9px; }
+.workspace .stepContent b { font-size: 14px; line-height: 1.3; }
+.workspace .stepContent small { color: var(--text-soft); font-size: 12px; }
+.workspace .metricTile, .workspace .proofCard {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  transform: none;
+}
+.workspace .metricTile {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  align-content: start;
+  gap: 5px 6px;
+}
+.workspace .metricTile + .metricTile { padding-left: 15px; border-left: 1px solid var(--panel-line); }
+.workspace .metricTile small { grid-area: 1 / 1 / auto / -1; color: var(--text-soft); font-size: 13px; }
+.workspace .metricTile b { font: 650 18px/1.28 var(--font-heading); }
+.workspace .discordAvatar { background: #dae4f3; color: var(--console-navy); border-radius: 10px; }
+.workspace .discordMessage {
+  background: #101a2b;
+  border-color: var(--panel-line);
+  overflow-wrap: anywhere;
+}
+.workspace .discordChrome { color: var(--text-soft); font-size: 13px; }
+.workspace .discordMeta { margin-top: 10px; }
+.workspace .metricTile svg { width: 15px; height: 15px; }
+.workspace .proofCard { padding-block: 11px; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; }
+.workspace .proofCard + .proofCard { border-top: 1px solid var(--panel-line); }
+.workspace .proofCard strong, .workspace .liveCard strong { font-size: 14px; }
+.workspace .proofCard p, .workspace .liveCard p { margin-top: 5px; font-size: 13px; }
+.workspace .liveIndicators i { animation: none; box-shadow: none; color: #c9dcf5; }
+@media (max-width: 720px) {
+  .workspace .proofCard { grid-template-columns: 18px minmax(0, 1fr); }
+  .workspace .proofCard > :last-child { grid-column: 2; }
+  .workspace .stepContent b { font-size: 13px; }
+  .workspace .metricTile {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    gap: 4px;
   }
+  .workspace .metricTile b { font-size: 16px; }
+  .workspace .metricTile + .metricTile { padding-left: 10px; }
+  .workspace .metricTile b { grid-column: 1 / -1; }
+  .workspace .metricTile small { grid-column: 2; align-self: start; line-height: 1.3; }
+  .workspace .metricTile svg { grid-area: 1 / 1; width: 13px; height: 13px; align-self: start; margin-top: 2px; }
 }

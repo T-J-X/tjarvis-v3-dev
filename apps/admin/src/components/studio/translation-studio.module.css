@@ -1,0 +1,93 @@
+/* Unmodified SIL OFL 1.1 fonts. The notices live beside each family in public/fonts. */
+@font-face {
+  font-family: "Saira Condensed";
+  src: url("/fonts/sairacondensed/SairaCondensed-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titilliumweb/TitilliumWeb-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titilliumweb/TitilliumWeb-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titilliumweb/TitilliumWeb-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+.studio {
+  --mesh-display: "Saira Condensed", var(--font-space-grotesk), sans-serif;
+}
+.studio :global(.studio-page-translation) {
+  --font-sans: "Titillium Web", system-ui, sans-serif;
+  --font-inter: var(--font-sans);
+  --font-heading: "Titillium Web", var(--font-space-grotesk), system-ui, sans-serif;
+  font-family: var(--font-sans);
+}
+
+/* Keep the workspace identity quiet above the task on the white panel. */
+.studio > header h1 {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px clamp(14px, 1.25vw, 18px);
+  border: 1px solid #3d516e;
+  border-radius: 999px;
+  background: var(--console-navy);
+  color: var(--text-strong);
+  font: 700 clamp(18px, 1.75vw, 24px)/1.12 var(--mesh-display);
+  letter-spacing: .065em;
+  text-transform: uppercase;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.studio h2.task {
+  font: 700 clamp(27px, 10cqw, 52px)/1.04 var(--mesh-display);
+  text-transform: uppercase;
+  letter-spacing: .008em;
+}
+.studio .task + p {
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-inline-start: -5px;
+  color: var(--console-reflection);
+  font: 600 clamp(14px, 4.3cqw, 16px)/1.3 var(--font-heading);
+}
+.crumbs > span { color: #586985; font-weight: 400; }
+.crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding-inline: 5px;
+  border-radius: 5px;
+}
+.crumbs a:last-child { font-weight: 700; color: var(--console-navy); }
+.crumbs a:hover { background: #dce5f2; color: var(--console-navy); }
+
+@media (max-width: 900px) {
+  .studio > header h1 { font-size: clamp(18px, 5.1vw, 21px); }
+  .crumbs a { min-height: 44px; }
+}
+@container (max-width: 520px) {
+  .studio .task + p { font-size: 15px; }
+}
+@container (max-width: 420px) {
+  .crumbs { gap: 2px; margin-inline-start: -3px; }
+  .crumbs a { min-width: 44px; padding-inline: 3px; }
+}

@@ -105,7 +105,9 @@
 }
 
 .translationWorkbench {
-  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.7fr);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
 
 .translationPreviewPanel {
@@ -781,7 +783,6 @@
     position: static;
   }
 
-  .translationWorkbench,
   .translationPreviewPanel,
   .eventsWorkbench,
   .eventsPreviewPanel,
@@ -854,4 +855,154 @@
   .lifecyclePreview {
     grid-template-columns: 1fr;
   }
+}
+
+.workspace, .workspace :is(.studioFlowMain, .studioRail, .formGrid, fieldset, [data-slot="field"], [data-slot="table-container"]) {
+  min-width: 0;
+}
+.workspace .studioFlowMain, .workspace .studioRail { grid-template-columns: minmax(0, 1fr); }
+.workspace .statGrid { margin: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.workspace .sourceForm {
+  container-type: inline-size;
+  padding: 18px;
+  margin-top: 4px;
+  border-radius: 12px;
+  border-color: var(--panel-line);
+  background: var(--panel-fill);
+}
+.workspace .flowFieldSet { padding: 12px; border-color: var(--panel-line); box-shadow: none; }
+.workspace .flowFieldSet:focus-within { border-color: #748fb6; }
+.workspace :is(.flowFieldSet, .sourceForm) > [data-slot="field-legend"] {
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 11px;
+  margin: 0;
+  border: 1px solid #3c5370;
+  border-radius: 999px;
+  background: #16263d;
+  color: #e2ecfa;
+  font: 600 14px/1.25 var(--font-heading);
+}
+.workspace .flowFieldSet p { font-size: 14px; color: var(--text-soft); }
+.workspace .sourceKindToggle {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.workspace .sourceKindToggle [data-slot="toggle-group-item"] {
+  border-radius: 8px;
+  overflow-wrap: normal;
+  padding: 8px;
+  min-height: 44px;
+  height: auto;
+  font-size: 14px;
+}
+.workspace .sourcePicker:is(:hover,:focus-visible,.isSelected) {
+  border-color: #859fbe;
+  background: var(--panel-hover);
+  box-shadow: none;
+  transform: none;
+}
+.workspace .sourcePicker.isSelected { background: var(--panel-selected); }
+.workspace .buttonRow > [data-slot="button"] {
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding-block: 10px;
+  white-space: normal;
+  overflow-wrap: normal;
+}
+@container (min-width: 515px) {
+  .sourceForm .meshChannelDraft { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) auto; align-items: end; }
+}
+@media (max-width: 760px) {
+  .workspace .sourceKindToggle { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace .statGrid { gap: 8px; }
+  .workspace .buttonRow > button { flex: 1 1 auto; }
+}
+@media (max-width: 560px) {
+  .workspace.studioFlowLayout { grid-template-columns: minmax(0, 1fr); }
+  .workspace .sourceForm { padding: 15px; }
+  .workspace .formGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Let the *table's* available width decide when actions move below each record.
+   The same table survives the change, including its headers, order and handlers. */
+.workspace [data-slot="table-container"] { container: records / inline-size; }
+.records { table-layout: fixed; width: 100%; }
+.records :is(th, td) {
+  padding: 10px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  font-size: 14px;
+}
+.records th { color: var(--text-soft); font-size: 13px; }
+.records th:nth-child(3) { width: 107px; }
+.records th:last-child { width: 152px; }
+.records:has(.actionButtons) th:last-child { width: 242px; }
+.records tr[data-state="selected"] { background: var(--panel-hover); }
+.records .textPickButton { width: 100%; max-width: 100%; min-height: 44px; align-content: center; }
+.records .textPickButton strong { font-size: 15px; }
+.records .textPickButton small { font-size: 13px; }
+.records .actionButtons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(106px, 100%), 1fr));
+  gap: 7px;
+}
+.records .channelRow { grid-template-columns: minmax(0, 1fr); margin: 0; gap: 4px; }
+.records .channelRow span {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  border: none;
+  padding: 2px 0;
+  gap: 10px;
+  background: none;
+}
+.records .channelRow small { color: var(--text-soft); font-size: 13px; }
+.workspace .records td [data-slot="button"][data-size="sm"][data-variant] {
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 8px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.records [data-variant="destructive"] {
+  color: #ffc5c7;
+  border: 1px solid #8e5660;
+  background: #291b29;
+  border-radius: 10px;
+}
+.records [data-variant="destructive"]:hover:not(:disabled) { background: #4e2831; }
+@container records (max-width: 665px) {
+  .records, .records tbody { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .records thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .records tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    border-radius: 9px;
+    border: 1px solid var(--panel-line);
+    padding: 12px;
+  }
+  .records tbody { gap: 12px; }
+  .records tbody td { min-width: 0; padding: 0; }
+  .records td:not(:first-child, :last-child) {
+    display: grid;
+    align-items: baseline;
+    grid-template-columns: minmax(70px, 25%) minmax(0, 1fr);
+    gap: 6px;
+    justify-items: start;
+  }
+  .records td:not(:first-child, :last-child)::before { content: attr(data-label); font-size: 13px; color: var(--text-soft); }
+  .records .channelRow { min-width: 0; }
+  .records td:last-child { border-top: 1px solid var(--panel-line); padding-top: 12px; }
 }
