@@ -47,6 +47,10 @@ export function studioWorkspaceHref(studio: { href: string }) {
   return href.endsWith("/studio") ? href : `${href}/studio`;
 }
 
+export function studioWorkspaceTitle(studio: { title: string }) {
+  return studio.title.endsWith(" Studio") ? studio.title : `${studio.title} Studio`;
+}
+
 function routeMatchesTask(routeKey: string, taskRoute: string) {
   return routeKey === taskRoute || routeKey.startsWith(`${taskRoute}/`);
 }
@@ -102,11 +106,11 @@ export function ownerTasksForFlow(flow: TaskFlow) {
 export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
   const studio = findStudioForRoute(routeKey);
   if (studio && isStudioWorkspaceRoute(routeKey)) {
-    return `${studio.title} Studio`;
+    return studioWorkspaceTitle(studio);
   }
-  if (routeKey === "overview") {
-    return "Server Console";
-  }
+  if (routeKey === "overview") return "Server Overview";
+  if (routeKey === "settings") return "Server Settings";
+  if (routeKey === "logs") return "Activity Logs";
   if (routeKey === "guide") {
     return "Launch Guide";
   }
@@ -117,7 +121,7 @@ export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
     return "Discord Sync";
   }
   if (routeKey === "modules") {
-    return "Task Flows";
+    return "Modules";
   }
   if (routeKey === "user-settings") {
     return "User Settings";
@@ -131,19 +135,19 @@ export function pageTitleFor(routeKey: string, activeModule?: ModuleItem) {
 export function pageDescriptionFor(routeKey: string, activeModule?: ModuleItem) {
   const studio = findStudioForRoute(routeKey);
   if (studio && isStudioWorkspaceRoute(routeKey)) {
-    return `Dedicated builder for ${studio.title}, with Rust-backed configurations and proof visible on one page.`;
+    return "";
   }
-  if (routeKey === "overview") {
-    return "What needs attention, what is safe to preview, and where the next owner action lives.";
-  }
+  if (routeKey === "overview") return "";
+  if (routeKey === "settings") return "Review who can manage this server and which Discord roles grant access.";
+  if (routeKey === "logs") return "Search recent changes to this server and review recorded actions.";
   if (routeKey === "guide") {
-    return "A guided launch desk for setup, Doctor checks, module choices, previews, and safe publish proof.";
+    return "Check permissions, sync Discord and prepare this server for publishing.";
   }
   if (routeKey === "publishing") {
     return "Review and change the publishing mode shared by every studio in this server.";
   }
   if (routeKey === "modules") {
-    return "Four owner-led paths for setup, member experience, community tools, and review.";
+    return "Choose a task to configure your server, manage members or review activity.";
   }
   if (routeKey === "user-settings") {
     return "Manage your session and local console preferences.";
@@ -168,6 +172,10 @@ export function primaryActive(id: string, routeKey: string) {
   if (baseRoute === "user-settings") {
     return id === "review-settings";
   }
+  if (baseRoute === "moderation") return id === "community-tools";
+  if (["publishing", "proof-queue", "analytics", "logs"].includes(baseRoute)) {
+    return id === "review-settings";
+  }
   const activeModule = findModule(baseRoute);
   if (activeModule?.status === "planning") {
     if (id === "member-setup" && activeModule.category === "Members") {
@@ -182,8 +190,8 @@ export function primaryActive(id: string, routeKey: string) {
     return false;
   }
   return ownerTasksForFlow(flow).some((task) => {
-    const taskRoute = normalizeRoute(task.href.replace(/^\/admin\/?/, ""));
-    return routeMatchesTask(routeKey, taskRoute) || routeMatchesTask(baseRoute, taskRoute);
+    const taskRoute = baseRouteForStudio(routeFromPath(task.href));
+    return routeMatchesTask(baseRoute, taskRoute);
   });
 }
 

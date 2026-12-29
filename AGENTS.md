@@ -10,6 +10,8 @@ Use the [readiness board](docs/STATUS.md#v3-readiness) for current work and the 
 
 ## Skills and tools
 
+For dashboard work, follow the [V3 review skill](.agents/skills/v3-dashboard-review/SKILL.md) and [current visual review](task.md). The readiness board remains the record for broader V3 work.
+
 The review workspace provided `cloud-environment:cloud-environment-runtime` for setup, `codex-security:resolve-dependency-alert` and `codex-security:fix-finding` for advisory review, and `openai-library:library` for private delivery. Recheck availability each session.
 
 Use the GitHub connector for refs and CI evidence and the Library connector for authorized private handoffs. No project MCP server is required. Git, Cargo, npm, Docker and Playwright perform local checks. No Discord or production database connector is needed. If a tool is missing, run the independent checks and record the gap.

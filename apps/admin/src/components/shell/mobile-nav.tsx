@@ -10,6 +10,7 @@ import { DiscordSessionButton } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { OwnerMenu } from "@/components/shell/owner-menu";
 import { cn } from "@/lib/utils";
+import glass from "./navigation-glass.module.css";
 import styles from "./mobile-nav.module.css";
 
 export function MobileAppBar({
@@ -25,11 +26,11 @@ export function MobileAppBar({
 }) {
   const publishing = usePublishingStatus();
   return (
-    <header className={styles.appBar}>
+    <header className={cn(styles.appBar, glass.pane)}>
       <ModuleDrawer overview={overview} trigger="menu" />
       <Link href="/admin" className={styles.title}>
         <strong>TJARVIS V3</strong>
-        <span>{overview.guildName}</span>
+        <span dir="auto">{overview.guildName}</span>
       </Link>
       <StatusPill state={publishing.state} title={publishing.detail}>
         {publishing.state === "live" ? "Live" : publishing.state === "test-mode" ? "Test" : publishing.label}
@@ -48,16 +49,18 @@ export function MobileAppBar({
 
 export function MobileBottomNav({ activeRoute }: { activeRoute: string }) {
   return (
-    <nav className={styles.bottomNav} aria-label="Primary mobile navigation">
+    <nav className={cn(styles.bottomNav, glass.pane)} aria-label="Primary mobile navigation">
       {primaryAreas.map((item) => {
         const Icon = item.icon;
+        const active = primaryActive(item.id, activeRoute);
         return (
           <Link
             href={item.href}
             key={item.id}
-            className={cn(styles.bottomItem, primaryActive(item.id, activeRoute) && styles.bottomItemActive)}
+            className={styles.bottomItem}
+            aria-current={active ? "location" : undefined}
           >
-            <Icon />
+            <Icon aria-hidden="true" />
             <span>{item.label}</span>
           </Link>
         );

@@ -410,7 +410,7 @@ export const modules: ModuleItem[] = [
     href: "/admin/music",
     icon: MusicIcon,
     status: "planning",
-    benefit: "Track queue concepts without claiming live playback.",
+    benefit: "Music queues are planned. Playback is unavailable.",
     next: "Scope live playback or remove it from parity claims.",
   },
 ];
@@ -433,7 +433,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "translation",
     status: "needs-proof",
     summary: "Map language channels, preserve speaker identity, mirror reactions, and inspect delivery receipts before live rollout.",
-    primaryFact: "EN, FR, and DE routes need one controlled live proof.",
+    primaryFact: "English, French and German routes still need a live delivery check.",
     actionLabel: "Open mesh controls",
     proof: "Reaction mirrors are test mode proven; live translated webhook output still needs a narrow test-guild smoke.",
     metrics: [
@@ -452,7 +452,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "calendar",
     status: "test-mode",
     summary: "Schedule recurring events, reminders, role mentions, and Discord-style previews from one calendar workspace.",
-    primaryFact: "Recurring posts and reminders exist; RSVP and scheduled-event sync remain unfinished.",
+    primaryFact: "Schedule posts and reminders. RSVP and event sync are unfinished.",
     actionLabel: "Open calendar studio",
     proof: "Test mode reminders are safe to inspect while Discord scheduled-event sync is still a future executor slice.",
     metrics: [
@@ -471,7 +471,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "identity",
     status: "watch",
     summary: "Create Discord posting aliases, attach avatar URLs, test sends, and keep delivery receipts tied to Rust.",
-    primaryFact: "Alias posting is Rust-backed; live output remains gated by webhook health and write mode.",
+    primaryFact: "Posting under an alias requires a working webhook and live mode.",
     actionLabel: "Open identity builder",
     proof: "Each alias should be checked and test-sent before Event Studio or Translation Studio relies on it.",
     metrics: [
@@ -490,7 +490,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "intake",
     status: "test-mode",
     summary: "Shape first-touch messages, role checks, departure notes, and safe test output without hiding executor limits.",
-    primaryFact: "Welcome previews are inspectable; live arrival and departure executor proof is still required.",
+    primaryFact: "Preview join and leave messages. Live delivery is unverified.",
     actionLabel: "Open welcome studio",
     proof: "Owner-facing copy should be tested against a real member join path before parity is claimed.",
     metrics: [
@@ -509,7 +509,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "lifecycle",
     status: "blocked",
     summary: "Create, publish, close, draw, reroll, and audit community decisions without hiding the remaining Discord proof gap.",
-    primaryFact: "Lifecycle jobs exist, but live Discord publish/update proof is still blocked.",
+    primaryFact: "Live publishing and updates still need verification in Discord.",
     actionLabel: "Open lifecycle studio",
     proof: "Keep this route visibly blocked until a test-guild publish/update smoke proves real Discord output.",
     metrics: [
@@ -528,7 +528,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "commands",
     status: "test-mode",
     summary: "Build custom responses, aliases, cooldown proof, and controlled test sends from one command builder.",
-    primaryFact: "Custom command records and alias endpoints are live; Discord response proof stays gated by test sends.",
+    primaryFact: "Configure commands and aliases. Test a response before going live.",
     actionLabel: "Open command builder",
     proof: "A command should only be armed after the Rust renderer test returns clean output and delivery receipts are visible.",
     metrics: [
@@ -547,7 +547,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "intake",
     status: "test-mode",
     summary: "Design intake forms, staff routing, private handoff, close state, and transcript proof from a support queue.",
-    primaryFact: "Forms and test mode opens exist; Discord channel/thread lifecycle still needs executor proof.",
+    primaryFact: "Try opening a ticket in test mode. Live channels and threads are unverified.",
     actionLabel: "Open intake studio",
     proof: "No private ticket channel should be claimed until open, claim, close, archive, and transcript are proven.",
     metrics: [
@@ -566,7 +566,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "roles",
     status: "needs-proof",
     summary: "Publish role menus, reaction bindings, hierarchy checks, repair flows, and reward routes from one role workbench.",
-    primaryFact: "Test mode publish and reaction receipts exist; live mutation proof remains required.",
+    primaryFact: "Review test results for panels and reactions. Live role changes are unverified.",
     actionLabel: "Open role studio",
     proof: "Role hierarchy and Manage Roles checks stay first-class before any real mutation.",
     metrics: [
@@ -585,7 +585,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "safety",
     status: "needs-proof",
     summary: "Test rules, run permission Doctor, inspect escalation, and prove moderation executors safely.",
-    primaryFact: "Planning and test mode paths exist; live moderation actions still need narrow proof.",
+    primaryFact: "Review rules in test mode. Live moderation actions are unverified.",
     actionLabel: "Open safety studio",
     proof: "Every safety action must keep rate limits, permission preflight, hierarchy, and audit logs visible.",
     metrics: [
@@ -604,7 +604,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "readiness",
     status: "watch",
     summary: "Keep guild, channel, role, webhook, and permission context fresh before owners publish anything.",
-    primaryFact: "Cached Discord context is visible; keep raw ids secondary and copy-only.",
+    primaryFact: "Check the last synced channels, roles and permissions.",
     actionLabel: "Open server readiness",
     proof: "Sync and Doctor should stay ahead of every live route.",
     metrics: [
@@ -623,7 +623,7 @@ export const missionStudios: MissionStudio[] = [
     theme: "ops",
     status: "watch",
     summary: "Quiet system controls for access, posting identities, backups, privacy, logs, and later community modules.",
-    primaryFact: "These routes should support daily work without competing with the mission studios.",
+    primaryFact: "Review posting identities, backups and privacy settings.",
     actionLabel: "Open ops settings",
     proof: "Backups and audit logs are real safety surfaces; music and birthdays remain scoped honestly.",
     metrics: [
@@ -640,8 +640,8 @@ export const taskFlows: TaskFlow[] = [
   {
     id: "get-ready",
     label: "Get Ready",
-    title: "Get the bot ready",
-    description: "Connect the server, sync Discord context, run Doctor, and keep live posting gated.",
+    title: "Server Setup",
+    description: "Sync channels and roles, then review permissions before posting.",
     href: "/admin/guilds",
     studioIds: ["readiness"],
     moduleIds: ["guide", "guilds", "channels", "doctor"],
@@ -649,8 +649,8 @@ export const taskFlows: TaskFlow[] = [
   {
     id: "member-setup",
     label: "Member Setup",
-    title: "Set up member experience",
-    description: "Welcome flow, translation, events, and roles grouped around what members actually touch.",
+    title: "Member Setup",
+    description: "Manage greetings, translations, events and self-serve roles.",
     href: "/admin/onboarding",
     studioIds: ["welcome", "translation", "events", "roles"],
     moduleIds: ["reaction-roles"],
@@ -658,8 +658,8 @@ export const taskFlows: TaskFlow[] = [
   {
     id: "community-tools",
     label: "Community Tools",
-    title: "Run community tools",
-    description: "Tickets, giveaways, polls, automod, and moderation without exposing unfinished internals first.",
+    title: "Community Tools",
+    description: "Review tickets, giveaways, polls and moderation settings.",
     href: "/admin/tickets",
     studioIds: ["tickets", "polls", "commands", "safety"],
     moduleIds: [],
@@ -667,8 +667,8 @@ export const taskFlows: TaskFlow[] = [
   {
     id: "review-settings",
     label: "Review + Settings",
-    title: "Review and settings",
-    description: "Logs, webhooks, backups, access, privacy, and quieter system controls.",
+    title: "Review and Settings",
+    description: "Review logs, webhooks, backups, access and privacy.",
     href: "/admin/settings",
     studioIds: ["webhooks", "ops"],
     moduleIds: ["logs", "backups", "settings"],

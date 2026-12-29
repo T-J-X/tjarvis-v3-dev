@@ -7,7 +7,7 @@ const source = new URL("../src/components/console/overview-readiness.ts", import
 const { outputText } = ts.transpileModule(await readFile(source, "utf8"), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { launchProgress, overviewMetrics, flowChecks, routeCheck } = await import("data:text/javascript;base64," + Buffer.from(outputText).toString("base64"));
+const { launchProgress, launchSummary, overviewMetrics, overviewNote, flowChecks, routeCheck, safetyHref } = await import("data:text/javascript;base64," + Buffer.from(outputText).toString("base64"));
 
 test("flows count reported routes once and never score an absent or malformed check", () => {
   const overview = {
@@ -66,4 +66,35 @@ test("missing reports show unavailable instead of invented counts or readiness",
   const overview = { moduleSignals: [], safetySignals: [], workflows: [], launchGates: [] };
   assert.equal(launchProgress(overview), null);
   assert.ok(overviewMetrics(overview).every((tile) => tile.value === "—" && tile.state === "watch"));
+});
+
+test("launch heading distinguishes stale or missing reports from checks that passed", () => {
+  const overview = { launchGates: [] };
+  assert.equal(launchSummary(overview, false).title, "Launch checks unavailable");
+  overview.launchGates.push({ state: "ok" });
+  assert.equal(launchSummary(overview, false).title, "Launch checks passed");
+  assert.equal(launchSummary(overview, true).title, "Showing saved checks");
+  overview.launchGates.push({ state: "warn" });
+  assert.equal(launchSummary(overview, false).title, "1 check needs attention");
+  overview.launchGates.push({ state: "blocked" });
+  const result = launchSummary(overview, false);
+  assert.equal(result.title, "2 checks need attention");
+  assert.match(result.summary, /^1 of 3 launch checks passed/);
+});
+
+test("overview explains stock copy without swallowing new diagnostics or changing counts", () => {
+  assert.equal(overviewNote("1 scheduled items"), "1 scheduled item");
+  assert.equal(overviewNote("11 scheduled items"), "11 scheduled items");
+  assert.equal(overviewNote("1 rules"), "1 rule");
+  const warning = "Doctor must be clean or understood before live proof.";
+  assert.equal(overviewNote(warning), "Review Doctor’s findings before posting.");
+  assert.equal(overviewNote(warning + " Missing role."), warning + " Missing role.");
+});
+
+test("safety links go to the right tools and unknown signals have no guessed destination", () => {
+  assert.equal(safetyHref("Posting mode"), "/admin/publishing");
+  assert.equal(safetyHref("Permission check"), "/admin/doctor");
+  assert.equal(safetyHref("Posting identities"), "/admin/webhooks/studio");
+  assert.equal(safetyHref("Channel cache"), "/admin/channels");
+  assert.equal(safetyHref("Future check"), undefined);
 });

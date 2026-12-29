@@ -1,17 +1,18 @@
 import Link from "next/link";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 
 import type { AdminOverview } from "@/lib/admin-types";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { taskFlows, type OwnerTask, type TaskFlow, type TaskFlowId } from "@/components/data/modules-data";
 import { ownerTasksForFlow } from "@/components/data/route-helpers";
 import { StatusPill, statusClass, toReadiness } from "@/components/shared/status";
 import { usePublishingStatus } from "@/components/shared/api-health-provider";
-import { flowChecks, routeCheck } from "./overview-readiness";
+import { flowChecks, overviewNote, routeCheck } from "./overview-readiness";
 import { cn } from "@/lib/utils";
+import styles from "./flow-panel.module.css";
 
 export function FlowTabsShowcase({
   overview,
@@ -21,7 +22,7 @@ export function FlowTabsShowcase({
   defaultFlow: TaskFlowId;
 }) {
   return (
-    <Tabs defaultValue={defaultFlow} className="owner-flow-tabs">
+    <Tabs defaultValue={defaultFlow} className={cn("owner-flow-tabs", styles.flows)}>
       <TabsList variant="line" className="owner-flow-list" aria-label="Owner task flows">
         {taskFlows.map((flow) => (
           <TabsTrigger value={flow.id} key={flow.id}>
@@ -50,7 +51,7 @@ export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminO
           <CardDescription>{flow.description}</CardDescription>
           <CardAction>
             <Button asChild size="sm">
-              <Link href={flow.href}>
+              <Link href={flow.href} aria-label={`Start ${flow.title}`}>
                 Start
                 <ArrowRightIcon data-icon="inline-end" />
               </Link>
@@ -66,7 +67,7 @@ export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminO
               </>
             ) : <span>No checks reported for this flow.</span>}
           </div>
-          <div className="flow-proof-strip">
+          <div className={styles.totals}>
             <span>
               <b>{publishing.label}</b>
               <small>posting mode</small>
@@ -82,7 +83,7 @@ export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminO
           </div>
         </CardContent>
       </Card>
-      <div className="flow-task-list">
+      <div className={styles.tasks}>
         {tasks.map((task) => (
           <TaskRowCard key={task.id} task={task} check={routeCheck(overview, task.href)} />
         ))}
@@ -95,28 +96,18 @@ function TaskRowCard({ task, check }: { task: OwnerTask; check: ReturnType<typeo
   const Icon = task.icon;
   const status = check ? toReadiness(check.state) : "planning";
   return (
-    <Card className="task-row-card" size="sm">
-      <CardHeader>
-        <span className={cn("module-icon", statusClass(status))}>
-          <Icon />
-        </span>
-        <div>
-          <CardTitle>{task.title}</CardTitle>
-          <CardDescription>{task.description}</CardDescription>
-        </div>
-        <CardAction>
-          <StatusPill state={status} title={check?.detail}>{check?.label ?? "No check"}</StatusPill>
-        </CardAction>
-      </CardHeader>
-      <CardFooter>
-        <Button asChild variant={check?.state === "blocked" ? "outline" : "default"} size="sm">
-          <Link href={task.href}>
-            Open
-            <ArrowRightIcon data-icon="inline-end" />
-          </Link>
-        </Button>
-        <span>{task.source === "studio" ? "Workspace" : "Task"}</span>
-      </CardFooter>
-    </Card>
+    <Link href={task.href} className={cn("task-row-card", styles.task)}>
+      <span className={cn("module-icon", statusClass(status))}>
+        <Icon aria-hidden="true" />
+      </span>
+      <span className={styles.taskName}>
+        <strong><span className="sr-only">Open </span>{task.title}</strong>
+        <span>{task.description}</span>
+      </span>
+      <CardAction className={styles.result}>
+        <StatusPill state={check ? status : "paused"} title={check && overviewNote(check.detail)}>{check?.label ?? "No check"}</StatusPill>
+      </CardAction>
+      <ChevronRightIcon aria-hidden="true" className={styles.chevron} />
+    </Link>
   );
 }

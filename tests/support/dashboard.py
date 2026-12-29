@@ -245,6 +245,114 @@ def check_tabs(page, label):
     """), f"{label} tab and active underline fit the tab strip")
 
 
+def check_navigation(page, origin):
+    page.goto(origin + "/admin", wait_until="domcontentloaded")
+    desktop = page.get_by_role("navigation", name="Primary admin navigation")
+    expect(desktop.locator("[aria-current]")).to_have_text("Overview")
+    skip = page.get_by_role("link", name="Skip to main content")
+    page.keyboard.press("Tab")
+    expect(skip).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("main")).to_be_focused()
+    review = page.get_by_role("link", name="Review checks", exact=True)
+    review.focus()
+    check(review.evaluate("""el => {
+        const style = getComputedStyle(el);
+        return el.matches(':focus-visible') && style.outlineStyle === "solid"
+            && parseFloat(style.outlineWidth) >= 2;
+    }"""), "review action has a visible keyboard focus ring")
+    review.press("Enter")
+    expect(page.locator("#launch-checks")).to_be_in_viewport()
+    print("Dashboard passed: keyboard skip link and review action reach their destinations", flush=True)
+
+    quick_search = page.get_by_role("button", name="Find a module")
+    quick_search.click()
+    expect(page.get_by_role("dialog").get_by_role("combobox")).to_be_focused()
+    page.keyboard.press("Control+k")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    expect(quick_search).to_be_focused()
+    print("Dashboard passed: shortcut closes quick search without opening another dialog", flush=True)
+
+    page.keyboard.press("Control+k")
+    search = page.get_by_role("dialog").get_by_role("combobox")
+    expect(search).to_be_focused()
+    search.fill("/studio")
+    selected = page.get_by_role("option", selected=True)
+    expect(selected).to_contain_text("Server Readiness")
+    search.press("ArrowDown")
+    expect(selected).to_contain_text("Welcome Studio")
+    search.press("Enter")
+    page.wait_for_url("**/admin/onboarding/studio")
+    expect(page.locator("main h1")).to_have_text("Welcome Studio")
+    expect(page.locator(".studio-builder-shell-header [data-slot=card-title]")).to_have_text("Welcome Studio")
+    expect(desktop.locator("[aria-current]")).to_have_text("Welcome Studio")
+    print("Dashboard passed: Enter opens the highlighted result with one Studio suffix", flush=True)
+
+    original = page.viewport_size
+    try:
+        page.goto(origin + "/admin", wait_until="domcontentloaded")
+        actions = review.locator("..").get_by_role("link")
+        expect(actions).to_have_count(2)
+        page.set_viewport_size({"width": 1280, "height": 800})
+        expect(desktop.get_by_role("link", name="Settings", exact=True)).to_be_visible()
+        check(desktop.evaluate("""nav => {
+            const bounds = nav.getBoundingClientRect();
+            return [...nav.querySelectorAll("a")].every(link => {
+                const rect = link.getBoundingClientRect();
+                const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                return rect.top >= bounds.top && rect.bottom <= bounds.bottom && link.contains(hit);
+            });
+        }"""), "laptop navigation keeps Settings and all other links above the account footer")
+        mobile = page.get_by_role("navigation", name="Primary mobile navigation")
+        for width in (320, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            check(mobile.locator("a").evaluate_all("""links => links.length === 5 &&
+                links.every((link, index) => {
+                    const rect = link.getBoundingClientRect();
+                    const label = link.querySelector("span").getBoundingClientRect();
+                    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                    return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+                        && rect.width >= 44 && rect.height >= 44 && link.contains(hit)
+                        && label.left >= rect.left - 1 && label.right <= rect.right + 1
+                        && (!index || links[index - 1].getBoundingClientRect().right <= rect.left + 1);
+                })"""), f"all dock labels and tap targets fit without overlap at {width}px")
+            check(actions.evaluate_all("""links => {
+                const [first, last] = links.map(link => link.getBoundingClientRect());
+                return first.right <= last.left && first.top === last.top
+                    && first.width >= 44 && last.width >= 44
+                    && first.height === last.height && first.height >= 44
+                    && first.left >= 0 && last.right <= innerWidth
+                    && links.every(link => link.scrollWidth <= link.clientWidth + 1);
+            }"""), f"both overview actions fit in one row at {width}px")
+
+        page.goto(origin + "/admin/onboarding", wait_until="domcontentloaded")
+        expect(mobile.locator("[aria-current]")).to_have_text("Modules")
+        check(mobile.locator("a").evaluate_all(
+            "links => links.length === 5 && links.every(el => el.offsetHeight >= 44 && el.offsetWidth >= 44)"
+        ), "mobile navigation has a current section and five full-size targets")
+        trigger = page.get_by_role("button", name="Search modules", exact=True)
+        trigger.dispatch_event("pointerdown", {"pointerType": "touch"})
+        trigger.dispatch_event("click")
+        expect(page.get_by_role("dialog").get_by_role("heading", name="Server Navigation")).to_be_focused()
+        search.click()
+        expect(search).to_be_focused()
+        print("Dashboard passed: touch menu waits for an explicit search tap", flush=True)
+        search.fill("unmatched fixture query")
+        expect(page.get_by_text("No results.", exact=False)).to_be_visible()
+        search.press("Escape")
+        expect(trigger).to_be_focused()
+        page.keyboard.press("Control+k")
+        expect(search).to_be_focused()
+        expect(search).to_have_value("")
+        search.fill("Analytics")
+        page.get_by_role("option", name="Analytics", exact=True).click()
+        page.wait_for_url("**/admin/analytics")
+        expect(mobile.locator("[aria-current]")).to_have_text("Settings")
+        print("Dashboard passed: search restores focus, clears the query and opens Analytics on mobile", flush=True)
+    finally:
+        page.set_viewport_size(original)
+
+
 def check_dashboard(page, origin):
     page.goto(origin + "/admin/publishing", wait_until="domcontentloaded")
     mode = page.get_by_label("Discord publishing mode")
@@ -526,6 +634,7 @@ def exercise(browser, origin, backend):
         events_studio(page)
         check(announcements == [True], "one announcement POST explicitly requested Test")
         rust_console(page, backend)
+        check_navigation(page, origin)
         check_dashboard(page, origin)
         translation_editor(page, origin)
         page.set_viewport_size({"width": 320, "height": 720})
