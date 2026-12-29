@@ -1,12 +1,16 @@
 import Link from "next/link";
+import glass from "@/components/shell/navigation-glass.module.css";
 
 export default function PrivacyPage() {
   return (
     <main className="legal-page">
       <Link href="/admin" className="legal-brand">TJARVIS V3</Link>
+      <h1>Privacy policy</h1>
       <article>
-        <p className="context-label">Privacy</p>
-        <h1>Owner-controlled Discord operations data.</h1>
+        <header className="legal-summary" data-console-banner>
+          <h2>Owner-controlled Discord operations data.</h2>
+          <div className={glass.seam} aria-hidden="true" />
+        </header>
         <p>
           TJARVIS stores the operational records needed for enabled server features:
           guild ids, channel ids, role ids, settings, audit events, jobs, webhook

@@ -14,6 +14,7 @@ import { DiscordSessionCard } from "@/components/shell/discord-session";
 import { ModuleDrawer } from "@/components/shell/module-drawer";
 import { cn } from "@/lib/utils";
 import glass from "./navigation-glass.module.css";
+import { BrandIdentity } from "./brand";
 import styles from "./desktop-sidebar.module.css";
 
 type SidebarItem = { label: string; href: string; icon: LucideIcon };
@@ -88,11 +89,7 @@ export function DesktopSidebar({
   return (
     <aside className={cn(styles.sidebar, glass.pane, glass.edge)}>
       <Link href="/admin" className={styles.brand} aria-label="TJARVIS admin home">
-        <span className={styles.mark} aria-hidden="true">TJ</span>
-        <span className={styles.identity}>
-          <strong>TJARVIS <span>V3</span></strong>
-          <small dir="auto" title={overview.guildName}>{overview.guildName}</small>
-        </span>
+        <BrandIdentity guildName={overview.guildName} />
       </Link>
       <ModuleDrawer overview={overview} trigger="search" />
 

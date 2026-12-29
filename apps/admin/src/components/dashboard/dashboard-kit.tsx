@@ -64,7 +64,7 @@ export function OverviewHero({
 }) {
   return (
     <section className={styles.heroCard} aria-labelledby="readiness-heading">
-      <div className={styles.heroTop}>
+      <div className={styles.heroTop} data-console-banner>
         <div className={styles.headingRow}>
           <span>Launch Readiness</span>
           <div className={styles.progress} role="progressbar" aria-label="Launch checks passed"
@@ -297,7 +297,7 @@ export function LiveDiscordCard({
     <section className={styles.liveCard}>
       <div className={styles.railHead}>
         <h3>{title}</h3>
-        <StatusPill state={state}>{statusLabel(state)}</StatusPill>
+        {state !== "test-mode" && <StatusPill state={state}>{statusLabel(state)}</StatusPill>}
       </div>
       <p>{detail}</p>
       <div className={styles.liveIndicators} role="list" aria-label={`${title} checks`}>
@@ -333,7 +333,7 @@ export function DiscordPreviewCard({
     <section className={cn(styles.discordPreview, statusClass(state))} aria-label={eyebrow}>
       <div className={styles.discordChrome}>
         <span>{eyebrow}</span>
-        <StatusPill state={state}>{statusLabel(state)}</StatusPill>
+        {state !== "test-mode" && <StatusPill state={state}>{statusLabel(state)}</StatusPill>}
       </div>
       <div className={styles.discordMessage}>
         <span className={styles.discordAvatar}>{avatar}</span>

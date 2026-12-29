@@ -57,16 +57,15 @@
   grid-row: span 2;
   display: grid;
   place-items: center;
-  aspect-ratio: 1;
-  border-radius: 10px;
-  border: 1px solid #c5c8ce;
-  background: linear-gradient(135deg, #fbfbfb, #dbdee2);
-  font-family: var(--font-space-grotesk), system-ui, sans-serif;
-  font-size: 14px;
-  font-weight: var(--weight-heavy);
-  color: #0a0c13;
+  background: #0c1222;
+  border-radius: 50%;
 }
-.heading [data-slot="sheet-title"] { font: 700 20px/1.2 var(--font-heading); letter-spacing: -.035em; color: #080b12; }
+.heading [data-slot="sheet-title"] {
+  font: 700 21px/1.2 "Saira Condensed", var(--font-heading);
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: #0c1222;
+}
 .heading [data-slot="sheet-description"] {
   font-size: 13px;
   color: #3c4352;

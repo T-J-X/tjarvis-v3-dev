@@ -9,7 +9,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { taskFlows, type OwnerTask, type TaskFlow, type TaskFlowId } from "@/components/data/modules-data";
 import { ownerTasksForFlow } from "@/components/data/route-helpers";
 import { StatusPill, statusClass, toReadiness } from "@/components/shared/status";
-import { usePublishingStatus } from "@/components/shared/api-health-provider";
 import { flowChecks, overviewNote, routeCheck } from "./overview-readiness";
 import { cn } from "@/lib/utils";
 import styles from "./flow-panel.module.css";
@@ -41,7 +40,6 @@ export function FlowTabsShowcase({
 
 export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminOverview }) {
   const tasks = ownerTasksForFlow(flow);
-  const publishing = usePublishingStatus();
   const checks = flowChecks(overview, tasks.map((task) => task.href));
   return (
     <section className="flow-panel">
@@ -69,8 +67,8 @@ export function FlowPanel({ flow, overview }: { flow: TaskFlow; overview: AdminO
           </div>
           <div className={styles.totals}>
             <span>
-              <b>{publishing.label}</b>
-              <small>posting mode</small>
+              <b>{checks.total ? checks.passed : "—"}</b>
+              <small>passed</small>
             </span>
             <span>
               <b>{checks.total ? checks.blocked : "—"}</b>

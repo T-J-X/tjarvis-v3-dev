@@ -1,3 +1,4 @@
+import { TaskBanner } from "@/components/console/task-banner";
 import type { AdminOverview } from "@/lib/admin-types";
 import { missionStudios, modules, taskFlows } from "@/components/data/modules-data";
 import { launchProgress } from "@/components/console/overview-readiness";
@@ -10,13 +11,12 @@ export function MissionStudiosPage({ overview }: { overview: AdminOverview }) {
   const laterModules = modules.filter((item) => ["levels", "birthdays", "reputation", "music"].includes(item.id));
   return (
     <div className="page-stack task-flow-page">
-      <div className={styles.moduleSummary}>
-        <span>{taskFlows.length} workflows · {missionStudios.length} studios</span>
-        <span>
+      <TaskBanner title="Choose a workflow" detail={<>{taskFlows.length} workflows · {missionStudios.length} studios</>}>
+        <div className={styles.moduleSummary}>
           Launch checks
           <Progress value={launchProgress(overview)} aria-label="Launch checks passed" />
-        </span>
-      </div>
+        </div>
+      </TaskBanner>
       <FlowTabsShowcase overview={overview} defaultFlow="member-setup" />
 
       <section className={styles.planned}>

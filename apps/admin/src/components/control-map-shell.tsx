@@ -28,8 +28,6 @@ import { PublishingPage } from "@/components/console/publishing-page";
 import { LogsPage } from "@/components/console/logs-page";
 import { AnalyticsPage } from "@/components/console/analytics-page";
 import styles from "@/components/control-map-shell.module.css";
-import mesh from "@/components/studio/translation-studio.module.css";
-import { cn } from "@/lib/utils";
 
 import type { ModuleItem } from "@/components/data/modules-data";
 
@@ -109,9 +107,9 @@ export function ControlMapShell({
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background text-foreground px-4">
         <div className="max-w-lg space-y-4 rounded-lg border border-border bg-card p-6 text-card-foreground shadow">
-          <p className="text-lg font-semibold">Rust backend unavailable.</p>
+          <p className="text-lg font-semibold">Server unavailable</p>
           <p className="text-sm text-muted-foreground">
-            {error instanceof Error ? error.message : "Unable to reach /api/tjarvis/admin/overview from the Next server."}
+            {error instanceof Error ? error.message : "The dashboard could not reach the server."}
           </p>
           <div className="flex gap-3">
             <button
@@ -140,8 +138,8 @@ export function ControlMapShell({
     return (
       <div className="min-h-dvh flex items-center justify-center bg-background text-foreground px-4">
         <div className="max-w-lg space-y-3 rounded-lg border border-border bg-card p-6 text-card-foreground shadow">
-          <p className="text-lg font-semibold">Rust backend not ready yet.</p>
-          <p className="text-sm text-muted-foreground">Waiting for API data before rendering admin shell.</p>
+          <p className="text-lg font-semibold">Connecting to your server</p>
+          <p className="text-sm text-muted-foreground">Waiting for your server overview.</p>
         </div>
       </div>
     );
@@ -174,7 +172,7 @@ export function ControlMapShell({
             <main
               id="console-main"
               tabIndex={-1}
-              className={cn(styles.main, routeKey === "translation/studio" && mesh.studio)}
+              className={styles.main}
             >
               <PageHeader
                 session={adminSession}

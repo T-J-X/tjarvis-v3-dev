@@ -54,7 +54,7 @@ const operatorNotes = new Map([
   ["Controlled live Discord proof remains the next product gate.", "Check the logs for a live Discord post."],
   ["Discord RBAC or owner bypass is configured.", "Owner access or Discord roles are configured."],
   ["Select owner/admin roles before production use.", "Choose the roles that can manage this server."],
-  ["Discord writes stay gated until a deliberate live smoke.", "Test mode is on. Live posting is off."],
+  ["Discord writes stay gated until a deliberate live smoke.", "Live posting is off."],
   ["Live writes are armed globally; module gates and Doctor checks still apply.", "Live mode is on. Module and permission checks still apply."],
   ["Doctor is the gate before live writes and broad executor proof.", "Review Doctor’s permission report."],
   ["Module output should route through active, checked webhooks.", "Review the bot’s posting webhooks."],
@@ -90,10 +90,11 @@ export function routeCheck(overview: AdminOverview, href: string) {
   const workflow = overview.workflows.find((item) => item.href === route);
   const report = gate ?? workflow ?? (route === "/admin/backups" ? overview.backup : undefined);
   if (!report || !["ok", "warn", "blocked"].includes(report.state)) return undefined;
+  const detail = "metric" in report ? report.metric : report.detail;
   return {
     state: report.state,
     label: { ok: "Passed", warn: "Review", blocked: "Blocked" }[report.state],
-    detail: "metric" in report ? report.metric : report.detail,
+    detail: route === "/admin/tickets" && detail === "API route ready" ? "Ticket service available" : detail,
   };
 }
 

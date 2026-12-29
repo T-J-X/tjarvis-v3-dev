@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskBanner } from "@/components/console/task-banner";
 import * as React from "react";
 import Link from "next/link";
 import { RotateCcwIcon, SaveIcon, RefreshCwIcon } from "lucide-react";
@@ -140,7 +141,7 @@ export function UserSettingsPage({
       setLastSavedAt(now);
       setSaveMessage(`Saved at ${formatTime(now)}`);
       ToastBridge.success("Preferences saved", {
-        description: "These preferences are stored in your browser and are not sent to Rust.",
+        description: "These preferences are saved only in this browser.",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to persist local settings.";
@@ -159,14 +160,7 @@ export function UserSettingsPage({
 
   return (
     <div className={styles.workspace}>
-      <section className={cn(styles.hero, styles.heroAccess)}>
-        <div>
-          <h2>Your account</h2>
-          <p>Check your session and manage your preferences for this browser.</p>
-          <p className={styles.preferencePreview} data-kind="landing" data-value={preferences.landing} aria-hidden="true">
-            Local-only preferences are persisted in browser storage and intentionally do not write to Rust.
-          </p>
-        </div>
+      <TaskBanner title="Your account" detail="Changes to density, motion and the starting page apply only to this browser.">
         <div className={styles.profileCard}>
           <Avatar size="lg" className={styles.brandAvatar}>
             <AvatarFallback>{account?.initials ?? "?"}</AvatarFallback>
@@ -179,7 +173,7 @@ export function UserSettingsPage({
             {account ? "Signed in" : "Sign in needed"}
           </StatusPill>
         </div>
-      </section>
+      </TaskBanner>
 
       <section className={styles.grid}>
         <Card className={styles.card}>

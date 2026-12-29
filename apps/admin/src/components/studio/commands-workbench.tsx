@@ -42,7 +42,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StatusIcon, StatusPill, loadedCount, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import { moduleReceiptsQuery, selectedChannel } from "./workbench-data";
@@ -309,7 +309,7 @@ export function CommandsWorkbench({
         }
         return payload?.delivery_id
           ? `Rust recorded test mode delivery ${payload.delivery_id}.`
-          : "Rust rendered the command preview.";
+          : "Server rendered the command preview.";
       });
       if (result.ok) {
         await refreshCommands();
@@ -412,7 +412,7 @@ export function CommandsWorkbench({
           steps={[
             { label: "Configure", detail: "Command text", state: commandName.trim() && commandContent.trim() ? "ready" : "watch" },
             { label: "Preview", detail: "Discord reply", state: commandPreview.trim() ? "ready" : "watch" },
-            { label: "Send test", detail: "Rust render", state: activeCommandItem ? "ready" : "needs-proof" },
+            { label: "Send test", detail: "Server render", state: activeCommandItem ? "ready" : "needs-proof" },
             { label: "Proof", detail: receiptDetail, state: data.receipts?.state ?? "watch" },
             { label: "Set live", detail: "Explicit enable", state: commandEnabled ? "ready" : "needs-proof" },
           ]}
@@ -449,7 +449,7 @@ export function CommandsWorkbench({
                   }
                 }}
               >
-                <ToggleGroupItem value="paused">Test mode</ToggleGroupItem>
+                <ToggleGroupItem value="paused">Paused</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
             </Field>
@@ -469,7 +469,7 @@ export function CommandsWorkbench({
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel>Test mode channel</FieldLabel>
+              <FieldLabel>Preview channel</FieldLabel>
               <ChannelSelect channels={data.channelOptions} value={effectiveChannelId} onValueChange={setChannelId} />
               {channelId && !effectiveChannelId && (
                 <FieldDescription>The selected channel is unavailable. Sync channels or choose another before testing.</FieldDescription>
@@ -550,7 +550,7 @@ export function CommandsWorkbench({
                   </TableCell>
                   <TableCell>v{item.version?.version ?? item.command.current_version}</TableCell>
                   <TableCell>
-                    <StatusPill state={commandState(item.command)}>{item.command.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={commandState(item.command)}>{item.command.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <div className={styles.actionButtons}>
@@ -609,7 +609,7 @@ export function CommandsWorkbench({
             <p className="context-label">Discord Preview</p>
             <h3>/{commandName || "hello"}</h3>
           </span>
-          <StatusPill state={commandEnabled ? "ready" : "test-mode"}>{commandEnabled ? "Enabled" : "Test mode"}</StatusPill>
+          <StatusPill state={commandEnabled ? "ready" : "test-mode"}>{commandEnabled ? "Enabled" : "Paused"}</StatusPill>
         </div>
         <DiscordCommandPreview
           commandName={commandName || "hello"}
@@ -624,7 +624,7 @@ export function CommandsWorkbench({
             { label: "Alias resolves", detail: aliasName ? `/${aliasName}` : "Optional", state: aliasName ? "ready" : "watch" },
             { label: "Template renders", detail: testArgs || "No args", state: commandPreview.trim() ? "ready" : "watch" },
             { label: "Delivery receipts", detail: receiptDetail, state: data.receipts?.state ?? "watch" },
-            { label: "Live enabled", detail: commandEnabled ? "Enabled" : "Test mode", state: commandEnabled ? "ready" : "needs-proof" },
+            { label: "Live enabled", detail: commandEnabled ? "Enabled" : "Paused", state: commandEnabled ? "ready" : "needs-proof" },
           ]}
         />
 
@@ -661,7 +661,7 @@ export function CommandsWorkbench({
                   }
                 }}
               >
-                <ToggleGroupItem value="paused">Test mode</ToggleGroupItem>
+                <ToggleGroupItem value="paused">Paused</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
             </Field>
@@ -702,7 +702,7 @@ export function CommandsWorkbench({
                   </TableCell>
                   <TableCell>/{alias.target}</TableCell>
                   <TableCell>
-                    <StatusPill state={aliasState(alias)}>{alias.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={aliasState(alias)}>{alias.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <Button
@@ -771,7 +771,7 @@ export function CommandsPreview({
             <h3>{firstItem ? `/${firstItem.command.name}` : "/hello"}</h3>
           </span>
           <StatusPill state={firstItem?.command.enabled ? "ready" : "test-mode"}>
-            {firstItem?.command.enabled ? "Enabled" : "Test mode"}
+            {firstItem?.command.enabled ? "Enabled" : "Paused"}
           </StatusPill>
         </div>
         <DiscordCommandPreview
@@ -798,7 +798,7 @@ export function CommandsPreview({
               <div>
                 <strong>/{item.command.name}</strong>
                 <StatusPill state={commandState(item.command)}>
-                  {item.command.enabled ? "Enabled" : "Test mode"}
+                  {item.command.enabled ? "Enabled" : "Paused"}
                 </StatusPill>
               </div>
               <small>v{item.version?.version ?? item.command.current_version} - {templateContent(item.version?.template)}</small>
@@ -1017,10 +1017,10 @@ function useCommandsData(guildId: string) {
     commandsLabel: labelFromResult(commandsQuery.data, commandsQuery.isFetching),
     aliasesLabel: labelFromResult(aliasesQuery.data, aliasesQuery.isFetching),
     commandsDetail: commandsQuery.data?.ok
-      ? `${commandItems.length} custom command record(s) loaded from Rust.`
+      ? loadedCount(commandItems.length, "custom command")
       : protectedDetail(commandsQuery.data, "Custom commands have not loaded."),
     aliasesDetail: aliasesQuery.data?.ok
-      ? `${aliases.length} alias record(s) loaded from Rust.`
+      ? loadedCount(aliases.length, "alias", "aliases")
       : protectedDetail(aliasesQuery.data, "Command aliases have not loaded."),
     channelsDetail: channelsQuery.data?.ok
       ? `${channelOptions.length} command test channel(s) are available.`
@@ -1082,7 +1082,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -1111,7 +1111,7 @@ function proofLabel(state: ReadinessState) {
     return "Login";
   }
   if (state === "test-mode") {
-    return "Test mode";
+    return "Preview";
   }
   return "Watch";
 }

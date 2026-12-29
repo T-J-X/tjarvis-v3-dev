@@ -44,7 +44,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StatusIcon, StatusPill, loadedCount, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import { moduleReceiptsQuery, selectedChannel, selectedRole, ticketStaffRole } from "./workbench-data";
@@ -536,7 +536,7 @@ export function TicketsWorkbench({
                   }
                 }}
               >
-                <ToggleGroupItem value="paused">Test mode</ToggleGroupItem>
+                <ToggleGroupItem value="paused">Paused</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
             </Field>
@@ -620,7 +620,7 @@ export function TicketsWorkbench({
                   </TableCell>
                   <TableCell>{category.config?.opening_prompt ?? "No prompt"}</TableCell>
                   <TableCell>
-                    <StatusPill state={category.enabled ? "ready" : "test-mode"}>{category.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={category.enabled ? "ready" : "test-mode"}>{category.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <div className={styles.actionButtons}>
@@ -666,7 +666,7 @@ export function TicketsWorkbench({
             <h3>{previewTitle}</h3>
           </span>
           <StatusPill state={activeCategory?.enabled ? "ready" : "test-mode"}>
-            {activeCategory?.enabled ? "Enabled" : "Test mode"}
+            {activeCategory?.enabled ? "Enabled" : "Paused"}
           </StatusPill>
         </div>
         <DiscordTicketPreview title={previewTitle} content={previewContent} />
@@ -719,7 +719,7 @@ export function TicketsWorkbench({
                   }
                 }}
               >
-                <ToggleGroupItem value="paused">Test mode</ToggleGroupItem>
+                <ToggleGroupItem value="paused">Paused</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
             </Field>
@@ -822,7 +822,7 @@ export function TicketsWorkbench({
                   </TableCell>
                   <TableCell>{view.fields.length}</TableCell>
                   <TableCell>
-                    <StatusPill state={view.form.enabled ? "ready" : "test-mode"}>{view.form.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={view.form.enabled ? "ready" : "test-mode"}>{view.form.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => toggleForm.mutate({ form: view.form, enabled: !view.form.enabled })}>
@@ -875,7 +875,7 @@ export function TicketsPreview({
             <h3>{firstCategory?.name ?? "Support intake"}</h3>
           </span>
           <StatusPill state={firstCategory?.enabled ? "ready" : "test-mode"}>
-            {firstCategory?.enabled ? "Enabled" : "Test mode"}
+            {firstCategory?.enabled ? "Enabled" : "Paused"}
           </StatusPill>
         </div>
         <DiscordTicketPreview title="New ticket: Need help" content={preview} />
@@ -896,7 +896,7 @@ export function TicketsPreview({
             <article className={styles.itemCard} key={category.id}>
               <div>
                 <strong>{category.name}</strong>
-                <StatusPill state={category.enabled ? "ready" : "test-mode"}>{category.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                <StatusPill state={category.enabled ? "ready" : "test-mode"}>{category.enabled ? "Enabled" : "Paused"}</StatusPill>
               </div>
               <small>{category.config?.opening_prompt ?? "No prompt configured"}</small>
             </article>
@@ -973,7 +973,7 @@ function TicketStat({ label, value, state }: { label: string; value: string; sta
 function ticketLifecycleSteps(latestStatus?: string) {
   const normalized = latestStatus?.toLowerCase() ?? "";
   return [
-    { label: "Opened", detail: latestStatus ? recordStatusLabel(latestStatus) : "Test mode", state: latestStatus ? "ready" : "test-mode" },
+    { label: "Opened", detail: latestStatus ? recordStatusLabel(latestStatus) : "No receipt", state: latestStatus ? "ready" : "test-mode" },
     { label: "Assigned", detail: "Staff owner", state: normalized.includes("assigned") ? "ready" : "watch" },
     { label: "In progress", detail: "Support work", state: normalized.includes("progress") ? "ready" : "watch" },
     { label: "Closed", detail: "Resolved", state: normalized.includes("closed") ? "ready" : "needs-proof" },
@@ -1148,10 +1148,10 @@ function useTicketsData(guildId: string) {
     formsState: stateFromResult(formsQuery.data, formsQuery.isFetching),
     categoriesLabel: labelFromResult(categoriesQuery.data, categoriesQuery.isFetching),
     categoriesDetail: categoriesQuery.data?.ok
-      ? `${categories.length} ticket category record(s) loaded from Rust.`
+      ? loadedCount(categories.length, "ticket category", "ticket categories")
       : protectedDetail(categoriesQuery.data, "Ticket categories have not loaded."),
     formsDetail: formsQuery.data?.ok
-      ? `${forms.length} form record(s) loaded from Rust.`
+      ? loadedCount(forms.length, "form")
       : protectedDetail(formsQuery.data, "Forms have not loaded."),
   };
 }
@@ -1189,7 +1189,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -1218,7 +1218,7 @@ function proofLabel(state: ReadinessState) {
     return "Login";
   }
   if (state === "test-mode") {
-    return "Test mode";
+    return "Preview";
   }
   return "Watch";
 }

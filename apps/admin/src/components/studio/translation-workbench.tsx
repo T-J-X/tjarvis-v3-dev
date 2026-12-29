@@ -434,7 +434,7 @@ export function TranslationMeshWorkbench({
         >
           <div className={styles.statGrid}>
             <MetricTile label="Provider" value={mesh.providerLabel} state={mesh.providerState} />
-            <MetricTile label="Mesh mode" value={overview.writeMode === "live" ? "Live armed" : "Dry-run / Test"} state={health} />
+            <MetricTile label="Mesh groups" value={mesh.groupsState === "ready" ? String(mesh.groups.length) : "—"} state={mesh.groupsState} />
             <MetricTile label="Single routes" value={mesh.routesState === "ready" ? String(mesh.routes.length) : "—"} state={mesh.routesState} />
           </div>
         </GlassPanel>
@@ -799,14 +799,14 @@ export function TranslationMeshPreview({
       <section className={styles.livePanel}>
         <div className={styles.panelHead}>
           <div>
-            <p className="context-label">Rust Translation Test</p>
+            <p className="context-label">Translation preview</p>
             <h3>Provider-backed preview</h3>
           </div>
           <StatusPill state={mesh.providerState}>{mesh.providerLabel}</StatusPill>
         </div>
         <FieldSet className={styles.actionConsole}>
           <FieldLegend>Manual translation</FieldLegend>
-          <FieldDescription>Calls the Rust translation provider endpoint. This does not post to Discord.</FieldDescription>
+          <FieldDescription>Uses the configured provider without posting to Discord.</FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
               <FieldLabel>Source language</FieldLabel>
@@ -829,7 +829,7 @@ export function TranslationMeshPreview({
           <div className={styles.buttonRow}>
             <Button type="button" disabled={!signedIn || manualTest.isPending || !message.trim()} onClick={() => manualTest.mutate(draft)}>
               <SendIcon data-icon="inline-start" />
-              Run Rust test
+              Translate sample
             </Button>
           </div>
         </FieldSet>
@@ -849,11 +849,11 @@ export function TranslationMeshPreview({
         </div>
         <div className={cn(styles.discordMessage, styles.translated)}>
           <strong>TJARVIS Translation Webhook</strong>
-          <p>{translatedText || `[${languageLabel(safeTarget)} waiting for Rust test] ${message}`}</p>
+          <p>{translatedText || `[${languageLabel(safeTarget)} preview pending] ${message}`}</p>
           <small>
             {translatedText
               ? "Translated by the Rust provider endpoint."
-              : "Run the signed Rust test to replace this preview with provider output."}
+              : "Run a translation test to see the provider’s response."}
           </small>
         </div>
       </section>
@@ -919,7 +919,7 @@ export function TranslationMeshProof({
         <RadioTowerIcon />
         <AlertTitle>Rust-backed proof path</AlertTitle>
         <AlertDescription>
-          Configurations can create routes, create mesh groups, and record test mode delivery receipts through Rust.
+          Create routes, link channel groups and review preview receipts.
         </AlertDescription>
       </Alert>
     </div>
@@ -1291,7 +1291,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -1300,7 +1300,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
 }
 
 function proofLabel(state: ReadinessState) {
-  if (state === "test-mode") return "Test mode";
+  if (state === "test-mode") return "Preview";
   if (state === "warning") return "Warning";
   if (state === "ready") {
     return "Ready";

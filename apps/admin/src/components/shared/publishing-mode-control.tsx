@@ -1,17 +1,14 @@
 "use client";
 
-import { RadioTowerIcon } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminWriteModeQuery, setAdminWriteMode } from "@/lib/admin-api";
 import type { AdminSession } from "@/lib/admin-auth";
 import type { AdminOverview } from "@/lib/admin-types";
-import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useApiHealth, usePublishingStatus } from "@/components/shared/api-health-provider";
-import { StatusPill, statusClass } from "@/components/shared/status";
 import { ToastBridge } from "@/components/shared/toast-bridge";
 
 export function PublishingModeControl({ overview, session }: { overview: AdminOverview; session: AdminSession }) {
@@ -45,9 +42,9 @@ export function PublishingModeControl({ overview, session }: { overview: AdminOv
       if (!result.ok || !result.payload) {
         ToastBridge.error("Could not confirm the publishing change", { description: result.error });
       } else if (result.payload.writeMode !== next || (next === "live" && !result.payload.liveReady)) {
-        ToastBridge.warning("Rust did not enable the requested mode", { description: "Review the current server restrictions." });
+        ToastBridge.warning("The server did not enable the requested mode", { description: "Review the current server restrictions." });
       } else {
-        ToastBridge.success(next === "live" ? "Live publishing enabled" : "Test mode enabled", {
+        ToastBridge.success(next === "live" ? "Live publishing enabled" : "Preview only enabled", {
           description: `Applies to all studios in ${overview.guildName}.`,
         });
       }
@@ -57,16 +54,10 @@ export function PublishingModeControl({ overview, session }: { overview: AdminOv
   return (
     <Card className="studio-publish-bar" size="sm">
       <CardHeader>
-        <span className={cn("module-icon", statusClass(publishing.state))}>
-          <RadioTowerIcon />
-        </span>
         <div>
           <CardTitle>Discord publishing</CardTitle>
-          <CardDescription>This setting affects all studios in {overview.guildName}.</CardDescription>
+          <CardDescription>Applies to every studio in <bdi>{overview.guildName}</bdi>.</CardDescription>
         </div>
-        <CardAction>
-          <StatusPill state={publishing.state} title={publishing.detail}>{publishing.label}</StatusPill>
-        </CardAction>
       </CardHeader>
       <CardContent>
         <ToggleGroup
@@ -84,7 +75,7 @@ export function PublishingModeControl({ overview, session }: { overview: AdminOv
           disabled={disabled}
           aria-label="Discord publishing mode"
         >
-          <ToggleGroupItem value="dry_run">Test mode</ToggleGroupItem>
+          <ToggleGroupItem value="dry_run">Preview only</ToggleGroupItem>
           <ToggleGroupItem value="live" disabled={mode?.defaultWriteMode !== "live"}>Live Discord</ToggleGroupItem>
         </ToggleGroup>
         <p className="studio-publish-detail" role="status">{publishing.detail}</p>

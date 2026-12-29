@@ -127,15 +127,13 @@ function StudioBuilderWorkspace({
   session: AdminSession;
 }) {
   const signedIn = session.authenticated && session.guild_id === overview.guildId;
-  const publishing = usePublishingStatus();
   return (
     <div className="studio-builder-workspace">
       <section className="studio-builder-panel">
         <div className="studio-builder-head">
           <div>
-            <p className="context-label">Builder</p>
             <h3>{studio.title}</h3>
-            <p>{studio.summary}</p>
+            <p>{studio.primaryFact}</p>
           </div>
           <StatusPill state={signedIn ? "ready" : "needs-proof"}>
             {signedIn ? "Signed in" : "Login needed"}
@@ -146,7 +144,6 @@ function StudioBuilderWorkspace({
             <article className="studio-builder-card" key={tool}>
               <span>{String(index + 1).padStart(2, "0")}</span>
               <strong>{tool}</strong>
-              <small>{publishing.label}</small>
             </article>
           ))}
         </div>
@@ -155,20 +152,16 @@ function StudioBuilderWorkspace({
       <section className="studio-builder-panel">
         <div className="studio-builder-head">
           <div>
-            <p className="context-label">Publish Guard</p>
-            <h3>Live/Test posture</h3>
+            <h3>Publishing checks</h3>
             <p>{studio.proof}</p>
           </div>
-          <StatusPill state={publishing.state} title={publishing.detail}>
-            {publishing.label}
-          </StatusPill>
         </div>
         <div className="studio-builder-steps">
           {studio.stages.map((stage, index) => (
             <span key={stage}>
               <StatusIcon state={index < 2 ? "planning" : "needs-proof"} />
               <b>{stage}</b>
-              <small>{index < 2 ? "Ready to inspect" : "Use Rust proof before live output"}</small>
+              <small>{index < 2 ? "Ready to inspect" : "Verify before publishing"}</small>
             </span>
           ))}
         </div>
@@ -223,7 +216,7 @@ function StudioBuilderProof({
       label: "Write mode",
       detail: publishing.detail,
       state: publishing.state,
-      badge: publishing.label,
+      badge: publishing.state === "test-mode" ? "No Discord post" : publishing.label,
     },
     {
       label: "Studio status",

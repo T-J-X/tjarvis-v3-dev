@@ -1,3 +1,4 @@
+import { TaskBanner } from "@/components/console/task-banner";
 import Link from "next/link";
 import { AlertTriangleIcon, ArrowRightIcon, ListChecksIcon } from "lucide-react";
 
@@ -11,27 +12,20 @@ import { StatusIcon, StatusPill, statusClass, statusLabel } from "@/components/s
 export function GuidePage({ overview }: { overview: AdminOverview }) {
   return (
     <div className="page-stack">
-      <section className="launch-desk">
-        <div>
-          <p className="context-label">Launch TJARVIS</p>
-          <h2>Get the test server ready without hunting through settings.</h2>
-          <p>
-            Start with the safe path: run Doctor, open the blocked module, preview the output,
-            then publish one controlled Discord proof.
-          </p>
-        </div>
-        <div className="launch-desk-actions">
-          <Button asChild>
-            <Link href="/admin/doctor">
-              Run Doctor
-              <ArrowRightIcon data-icon="inline-end" />
-            </Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link href="/admin/modules">Open Modules</Link>
-          </Button>
-        </div>
-      </section>
+      <TaskBanner
+        title="Prepare your server"
+        detail="Run Doctor, review blocked modules and preview your changes before publishing."
+      >
+        <Button asChild>
+          <Link href="/admin/doctor">
+            Run Doctor
+            <ArrowRightIcon data-icon="inline-end" />
+          </Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link href="/admin/modules">Open Modules</Link>
+        </Button>
+      </TaskBanner>
       <FastPath />
       <section className="guide-grid">
         <LaunchChecklist />
@@ -49,8 +43,7 @@ export function FastPath() {
   return (
     <section className="fast-path">
       <div className="section-mini-head">
-        <p className="context-label">Fast Path</p>
-        <h2>Launch without guessing the next step.</h2>
+        <h2>Setup steps</h2>
       </div>
       <ol>
         {launchSteps.map((step, index) => (
@@ -71,7 +64,6 @@ export function TranslationFeature() {
     <article className="feature-panel translation-panel">
       <div className="panel-heading">
         <div>
-          <p className="context-label">Flagship Workflow</p>
           <h2>Translation Mesh</h2>
         </div>
         <StatusPill state={translation.status}>{statusLabel(translation.status)}</StatusPill>
@@ -95,10 +87,6 @@ export function TranslationFeature() {
         <div>
           <strong>50</strong>
           <small>provider languages</small>
-        </div>
-        <div>
-          <strong>Test mode</strong>
-          <small>current proof mode</small>
         </div>
       </div>
       <Button asChild variant="outline">
@@ -153,7 +141,7 @@ export function NeedsAttention({ overview }: { overview: AdminOverview }) {
         <AttentionItem moduleId="translation" />
         <AttentionItem moduleId="automod" />
       </div>
-      <p>{overview.writeMode === "live" ? "Live Discord is armed. Keep proofs narrow." : "Test mode is active, so this screen is safe to use while finishing the workflow."}</p>
+      <p>{overview.writeMode === "live" ? "Live Discord is armed. Keep proofs narrow." : "Preview the workflow before enabling Discord delivery."}</p>
     </section>
   );
 }

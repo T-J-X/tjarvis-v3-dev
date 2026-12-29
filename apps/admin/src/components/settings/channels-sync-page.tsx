@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskBanner } from "@/components/console/task-banner";
 import * as React from "react";
 import Link from "next/link";
 import { RefreshCcwIcon, RefreshCwIcon } from "lucide-react";
@@ -118,7 +119,7 @@ export function ChannelsSyncPage({
         });
       } else {
         ToastBridge.error("Discord cache sync failed", {
-          description: result.error ?? `Rust returned HTTP ${result.status}.`,
+          description: result.error ?? `The server returned HTTP ${result.status}.`,
         });
       }
     },
@@ -165,29 +166,24 @@ export function ChannelsSyncPage({
 
   return (
     <div className={styles.workspace}>
-      <section className={cn(styles.hero, styles.heroAccess)}>
-        <div>
-          <h2>Discord sync</h2>
-          <p>Refresh cached channels and roles for this guild so studio selectors stay fresh.</p>
-          <p>You can resync after permission edits, role changes, or webhook additions.</p>
-        </div>
+      <TaskBanner title="Channels and roles" detail="Sync again after changing permissions, editing roles or adding webhooks.">
         <div className={styles.profileCard}>
           <span className={styles.securityMark} aria-hidden="true">
             <RefreshCcwIcon />
           </span>
           <span>
             <strong>{overview.guildName}</strong>
-              <small>{session.authenticated ? "Channels and roles" : "Session needed for sync"}</small>
+            <small>{session.authenticated ? "Connected server" : "Session needed for sync"}</small>
           </span>
           <StatusPill state={sessionStatus}>{session.authenticated ? "Session active" : "Sign in needed"}</StatusPill>
         </div>
-      </section>
+      </TaskBanner>
 
-      <section className={styles.grid}>
+      <section className={cn(styles.grid, styles.channelGrid)}>
         <Card className={styles.card}>
           <CardHeader>
-            <CardTitle>Sync action</CardTitle>
-            <CardDescription>Call Discord and refresh both channel + role cache for studios.</CardDescription>
+            <CardTitle>Sync with Discord</CardTitle>
+            <CardDescription>Update the list of channels and roles available in each studio.</CardDescription>
           </CardHeader>
           <CardContent className={styles.summary}>
             <span className={styles.summaryCell}>
@@ -233,7 +229,7 @@ export function ChannelsSyncPage({
         <Card className={styles.card}>
           <CardHeader>
             <CardTitle>Channel health</CardTitle>
-            <CardDescription>Permission and webhook signal for cached channels.</CardDescription>
+            <CardDescription>Check which channels can receive messages.</CardDescription>
           </CardHeader>
           <CardContent className={styles.summary}>
             <span className={styles.summaryCell}>
@@ -288,7 +284,7 @@ export function ChannelsSyncPage({
                       <TableCell>
                         <div>
                           <strong>{channel.name ?? "(unnamed)"}</strong>
-                          <small className="text-xs text-muted-foreground">{channel.channel_id}</small>
+                          <small className="block text-xs text-muted-foreground">{channel.channel_id}</small>
                         </div>
                       </TableCell>
                       <TableCell>{channel.kind}</TableCell>

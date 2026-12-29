@@ -12,6 +12,7 @@ import { ownerTasksForFlow } from "@/components/data/route-helpers";
 import { overviewNote, routeCheck } from "@/components/console/overview-readiness";
 import { cn } from "@/lib/utils";
 import glass from "./navigation-glass.module.css";
+import { BrandOrbit } from "./brand";
 import styles from "./module-drawer.module.css";
 
 // These real destinations are outside the task flows, including pages otherwise
@@ -89,7 +90,7 @@ export function ModuleDrawer({ overview, trigger }: {
         }
       }}>
         <SheetHeader className={styles.heading}>
-          <span className={styles.mark} aria-hidden="true">TJ</span>
+          <span className={styles.mark}><BrandOrbit /></span>
           <SheetTitle ref={heading} tabIndex={-1}>Server Navigation</SheetTitle>
           <SheetDescription dir="auto">{overview.guildName}</SheetDescription>
         </SheetHeader>

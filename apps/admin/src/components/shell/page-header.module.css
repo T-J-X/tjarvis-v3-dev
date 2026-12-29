@@ -7,19 +7,46 @@
   margin: 0 auto 22px;
 }
 .titleBlock { min-width: 0; }
+.titleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  min-height: 44px;
+}
 .titleBlock h1 {
   margin: 0;
   color: var(--text-strong);
-  font: 700 clamp(29px, 2.45vw, 38px)/1.15 var(--font-heading);
-  letter-spacing: -.035em;
+  font: 700 var(--console-title-size)/1.16 var(--studio-display);
+  text-transform: uppercase;
+  letter-spacing: var(--console-title-spacing);
+  word-spacing: .04em;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
+.mode {
+  color: #d0def2;
+  font: 600 16px/1.35 var(--font-sans);
+  letter-spacing: .015em;
+}
+.titleLine .mode::before {
+  content: "";
+  display: inline-block;
+  vertical-align: -.18em;
+  height: 1em;
+  border-inline-start: 1px solid #637590;
+  transform: skew(-18deg);
+  margin-inline-end: 16px;
+}
+.mode[data-publishing-state="live"] { color: #96e5c6; }
+.mode[data-publishing-state="blocked"] { color: #ffbbbf; }
+.mode[data-publishing-state="watch"] { color: #ffe1b5; }
 .titleBlock p {
   max-width: 66ch;
   margin: 6px 0 0;
   color: var(--text-soft);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.45;
 }
 .actions {
   display: flex;
@@ -35,25 +62,9 @@
   align-items: center;
   gap: 7px;
   color: var(--text-body);
-  font-size: 13px;
+  font-size: 14px;
 }
 .connection svg { width: 16px; height: 16px; }
-.actions [data-slot="badge"] {
-  border: 0;
-  border-radius: 0;
-  border-left: 1px solid #ffffff36;
-  padding: 0 2px 0 14px;
-  background: none;
-  color: #f3f3f5;
-  font-size: 13px;
-  font-weight: 600;
-}
-.actions [data-slot="dropdown-menu-trigger"] {
-  border-color: var(--console-line);
-  background: var(--console-panel);
-  border-radius: 10px;
-  box-shadow: none;
-}
 .syncState {
   position: absolute;
   right: 0;
@@ -63,11 +74,13 @@
 }
 @media (max-width: 1100px) {
   .actions { gap: 10px; }
-  .connection { font-size: 12px; }
+  .connection { font-size: 13px; }
 }
 @media (max-width: 900px) {
   .header { margin-bottom: 16px; }
-  .titleBlock h1 { font-size: clamp(26px, 6.7vw, 32px); }
+  .titleLine { min-height: 0; }
+  .mode { font-size: 14px; }
+  .titleLine .mode { display: none; }
   /* The sticky app bar owns the mode and account at compact widths. */
   .actions { display: none; }
 }

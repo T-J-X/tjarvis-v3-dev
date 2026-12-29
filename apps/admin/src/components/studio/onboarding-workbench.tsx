@@ -269,7 +269,7 @@ export function OnboardingWorkbench({
         }),
       }),
     onSuccess: async (result) => {
-      report("Test mode preview recorded", result, (payload) => {
+      report("Preview recorded", result, (payload) => {
         if (payload?.preview?.content) {
           setPreviewContent(payload.preview.content);
         }
@@ -379,14 +379,14 @@ export function OnboardingWorkbench({
             { label: "Channel", detail: effectiveChannelId ? shortChannel(effectiveChannelId) : "Pick target", state: effectiveChannelId ? "ready" : "needs-proof" },
             { label: "Role", detail: effectiveRoleId ? roleLabelById(data.roles, effectiveRoleId) : "Optional autorole", state: effectiveRoleId ? data.autoroleState : "watch" },
             { label: "Test user", detail: testUsername || "Test member", state: testUserId.trim() ? "ready" : "needs-proof" },
-            { label: "Proof", detail: overview.writeMode === "live" ? "Confirm before live" : "Safe test mode", state: overview.writeMode === "live" ? "needs-proof" : "test-mode" },
+            { label: "Proof", detail: overview.writeMode === "live" ? "Confirm before live" : "Preview only", state: overview.writeMode === "live" ? "needs-proof" : "test-mode" },
           ]}
         />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>{activeRule ? "Edit rule" : "Create rule"}</FieldLegend>
           <FieldDescription>
-            Welcome and goodbye messages are saved in Rust, previewed through the webhook test mode ledger, and gated before live use.
+            Preview welcome and goodbye messages before enabling delivery.
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field>
@@ -461,7 +461,7 @@ export function OnboardingWorkbench({
               onClick={() => activeRule && testRule.mutate({ kind: ruleKind, rule: activeRule })}
             >
               <EyeIcon data-icon="inline-start" />
-              Test mode test
+              Run preview
             </Button>
           </div>
         </FieldSet>
@@ -504,16 +504,13 @@ export function OnboardingWorkbench({
             <p className="context-label">Discord Preview</p>
             <h3>{ruleKind === "welcome" ? "Arrival message" : "Departure message"}</h3>
           </span>
-          <StatusPill state={overview.writeMode === "live" ? "ready" : "test-mode"}>
-            {overview.writeMode === "live" ? "Live armed" : "Test mode"}
-          </StatusPill>
         </div>
         <DiscordOnboardingPreview alias={alias || defaultAlias(ruleKind)} content={localPreview} />
 
         <FieldSet className={styles.sourceForm}>
           <FieldLegend>Autorole</FieldLegend>
           <FieldDescription>
-            Autorole tests queue a Rust test mode assignment so role mutation proof is visible before live use.
+            Preview an assignment without changing anyone’s roles.
           </FieldDescription>
           <FieldGroup className={styles.formGrid}>
             <Field className={styles.fullSpan}>
@@ -577,7 +574,7 @@ export function OnboardingWorkbench({
                 <GiftIcon />
               </EmptyMedia>
               <EmptyTitle>No autoroles yet</EmptyTitle>
-              <EmptyDescription>Create a test mode autorole rule before enabling member mutation.</EmptyDescription>
+              <EmptyDescription>Set up an autorole rule to preview the assignment.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}
@@ -607,7 +604,7 @@ export function OnboardingPreview({
             <p className="context-label">Welcome Preview</p>
             <h3>{firstRule ? channelLabelById(data.channels, firstRule.channel_id) : "Draft arrival"}</h3>
           </span>
-          <StatusPill state={firstRule?.enabled ? "ready" : "test-mode"}>{firstRule?.enabled ? "Enabled" : "Test mode"}</StatusPill>
+          <StatusPill state={firstRule?.enabled ? "ready" : "test-mode"}>{firstRule?.enabled ? "Enabled" : "Paused"}</StatusPill>
         </div>
         <DiscordOnboardingPreview alias={firstRule?.template.alias ?? "TJARVIS Arrivals"} content={content} />
       </section>
@@ -968,7 +965,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -987,7 +984,7 @@ function proofLabel(state: ReadinessState) {
     return "Blocked";
   }
   if (state === "test-mode") {
-    return "Test mode";
+    return "Preview";
   }
   return "Watch";
 }

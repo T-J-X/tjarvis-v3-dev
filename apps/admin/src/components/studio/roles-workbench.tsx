@@ -45,7 +45,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { StatusIcon, StatusPill, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
+import { StatusIcon, StatusPill, loadedCount, recordStatusLabel, type ReadinessState } from "@/components/shared/status";
 import { StudioLifecyclePreview, StudioWorkflowStrip } from "@/components/studio/studio-workflow";
 
 import { moduleReceiptsQuery, receiptState, selectedChannel, selectedRole } from "./workbench-data";
@@ -460,7 +460,7 @@ export function RolesWorkbench({
           steps={[
             { label: "Configure", detail: "Panel and channel", state: panelTitle.trim() ? "ready" : "watch" },
             { label: "Preview", detail: "Role rows", state: draftOptions.length > 0 ? "ready" : "watch" },
-            { label: activePanel && livePanel(activePanel) ? "Publish live" : "Test panel", detail: publishing.label, state: publishing.state },
+            { label: activePanel && livePanel(activePanel) ? "Publish live" : "Test panel", detail: publishing.state === "test-mode" ? "No Discord post" : publishing.label, state: publishing.state },
             { label: "Proof", detail: "Binding receipt", state: data.reactionRoles.length > 0 ? "ready" : "watch" },
             { label: "Set live", detail: "Explicit enable", state: panelEnabled ? "ready" : "needs-proof" },
           ]}
@@ -504,7 +504,7 @@ export function RolesWorkbench({
                   }
                 }}
               >
-                <ToggleGroupItem value="paused">Test mode</ToggleGroupItem>
+                <ToggleGroupItem value="paused">Paused</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
             </Field>
@@ -563,7 +563,7 @@ export function RolesWorkbench({
                     {view.options.length}
                   </TableCell>
                   <TableCell>
-                    <StatusPill state={view.panel.enabled ? "ready" : "test-mode"}>{view.panel.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={view.panel.enabled ? "ready" : "test-mode"}>{view.panel.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <div className={styles.actionButtons}>
@@ -609,7 +609,7 @@ export function RolesWorkbench({
             <h3>{panelTitle || "Role panel"}</h3>
           </span>
           <StatusPill state={activePanel?.panel.enabled ? "ready" : "test-mode"}>
-            {activePanel?.panel.enabled ? "Enabled" : "Test mode"}
+            {activePanel?.panel.enabled ? "Enabled" : "Paused"}
           </StatusPill>
         </div>
         <DiscordRolePanelPreview title={panelTitle || "Choose your roles"} content={previewContent} />
@@ -618,9 +618,9 @@ export function RolesWorkbench({
           steps={[
             { label: "Panel saved", detail: activePanel ? "Selected" : "Draft", state: activePanel ? "ready" : "watch" },
             { label: "Options attached", detail: `${draftOptions.length} row(s)`, state: draftOptions.length > 0 ? "ready" : "watch" },
-            { label: "Preview rendered", detail: serverPreview ? "Rust preview" : "Owner preview", state: previewContent ? "ready" : "watch" },
+            { label: "Preview rendered", detail: serverPreview ? "Server preview" : "Owner preview", state: previewContent ? "ready" : "watch" },
             { label: "Reaction bound", detail: `${data.reactionRoles.length} binding(s)`, state: data.reactionRoles.length > 0 ? "ready" : "watch" },
-            { label: "Publishing", detail: activePanel && livePanel(activePanel) ? "Live Discord" : "Test mode", state: activePanel && livePanel(activePanel) ? "live" : "test-mode" },
+            { label: "Publishing", detail: activePanel && livePanel(activePanel) ? "Live Discord" : "Preview only", state: activePanel && livePanel(activePanel) ? "live" : "test-mode" },
           ]}
         />
 
@@ -730,7 +730,7 @@ export function RolesWorkbench({
                     </button>
                   </TableCell>
                   <TableCell>
-                    <StatusPill state={role.enabled ? "ready" : "test-mode"}>{role.enabled ? "Enabled" : "Test mode"}</StatusPill>
+                    <StatusPill state={role.enabled ? "ready" : "test-mode"}>{role.enabled ? "Enabled" : "Paused"}</StatusPill>
                   </TableCell>
                   <TableCell>
                     <Button type="button" size="sm" variant="outline" disabled={!canWrite || busy} onClick={() => toggleReactionRole.mutate({ role, enabled: !role.enabled })}>
@@ -780,7 +780,7 @@ export function RolesPreview({
             <h3>{firstPanel?.panel.title ?? "Role panel draft"}</h3>
           </span>
           <StatusPill state={firstPanel?.panel.enabled ? "ready" : "test-mode"}>
-            {firstPanel?.panel.enabled ? "Enabled" : "Test mode"}
+            {firstPanel?.panel.enabled ? "Enabled" : "Paused"}
           </StatusPill>
         </div>
         <DiscordRolePanelPreview title={firstPanel?.panel.title ?? "Choose your roles"} content={preview} />
@@ -802,7 +802,7 @@ export function RolesPreview({
               <div>
                 <strong>{view.panel.title}</strong>
                 <StatusPill state={view.panel.enabled ? "ready" : "test-mode"}>
-                  {view.panel.enabled ? "Enabled" : "Test mode"}
+                  {view.panel.enabled ? "Enabled" : "Paused"}
                 </StatusPill>
               </div>
               <small>{view.options.length} option(s) - {view.panel.channel_id ? channelLabelById(data.channels, view.panel.channel_id) : "No channel"}</small>
@@ -1028,10 +1028,10 @@ function useRolesData(guildId: string) {
     assignmentsState: stateFromResult(assignmentsQuery.data, assignmentsQuery.isFetching),
     panelsLabel: labelFromResult(panelsQuery.data, panelsQuery.isFetching),
     panelsDetail: panelsQuery.data?.ok
-      ? `${panels.length} role panel record(s) loaded from Rust.`
+      ? loadedCount(panels.length, "role panel")
       : protectedDetail(panelsQuery.data, "Role panels have not loaded."),
     reactionsDetail: reactionRolesQuery.data?.ok
-      ? `${reactionRoles.length} reaction binding record(s) loaded from Rust.`
+      ? loadedCount(reactionRoles.length, "reaction binding")
       : protectedDetail(reactionRolesQuery.data, "Reaction roles have not loaded."),
   };
 }
@@ -1069,7 +1069,7 @@ function labelFromResult(result: ApiResult<unknown> | undefined, isFetching: boo
     return "Waiting";
   }
   if (result.ok) {
-    return "Rust data";
+    return "Loaded";
   }
   if (result.status === 401 || result.status === 403) {
     return "Session needed";
@@ -1098,7 +1098,7 @@ function proofLabel(state: ReadinessState) {
     return "Login";
   }
   if (state === "test-mode") {
-    return "Test mode";
+    return "Preview";
   }
   return "Watch";
 }
